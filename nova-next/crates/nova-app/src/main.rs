@@ -15,6 +15,7 @@ mod files;
 mod glass;
 mod idle_test;
 mod island;
+mod phonelink;
 mod prefs;
 mod psalms;
 mod mini;
@@ -111,6 +112,7 @@ pub struct App {
     pub news: Arc<nova_services::news::News>,
     pub updater: Arc<nova_services::updater::Updater>,
     pub app_notify: Arc<nova_services::appnotify::AppNotify>,
+    pub phone_link: Arc<phonelink::PhoneLink>,
     pub calendar: Arc<nova_services::calendar::service::Calendar>,
     pub plugins: Arc<nova_services::plugins::Plugins>,
     /// the to-do list of the built-in Tasks plugin (1.8.3)
@@ -595,6 +597,9 @@ pub fn features_changed(a: &Rc<RefCell<App>>, before: &Value) {
         }
         s.app_notify.set_enabled(now["appNotify"] == true);
     }
+    if now["phoneLink"] != before["phoneLink"] {
+        s.phone_link.set_enabled(now["phoneLink"] == true);
+    }
     if now["autoMuteAds"] != before["autoMuteAds"] {
         let _ = s.sys.send(if now["autoMuteAds"] == true { "automute on".into() } else { "automute off".into() });
     }
@@ -881,8 +886,16 @@ fn run() -> Result<(), String> {
     let plugins = nova_services::plugins::Plugins::new(ctx.clone());
     let tasks = nova_services::tasks::Tasks::new(ctx.clone());
     let app_notify = nova_services::appnotify::AppNotify::new(ctx.clone());
+    // Phone Link (phonelink.rs): nothing listens until the feature is on
+    let phone_link = {
+        let bus = bus.clone();
+        phonelink::PhoneLink::new(dir.clone(), Arc::new(move |ch, v| bus.event(ch, v)))
+    };
+    if features.bool("phoneLink") {
+        phone_link.set_enabled(true);
+    }
     let shots = nova_services::screenshot::Screenshots::new(ctx.clone(), shelf.clone());
-    let app_rc = Rc::new(RefCell::new(App { core: core::Core::new(win, send, Store::new(dir.clone()), features), glass: glass::Glass::new(), env: None, page: None, sys, sys_lines: line_rx, bus, bus_rx, shared_features, system, prayer, network, privacy, apps, shelf, downloads, news, calendar, plugins, shots, updater, app_notify, prefs: None, psalms: None, tasks_win: None, tasks, psalms_now: serde_json::json!({}), smtc: None, clip_seq: None }));
+    let app_rc = Rc::new(RefCell::new(App { core: core::Core::new(win, send, Store::new(dir.clone()), features), glass: glass::Glass::new(), env: None, page: None, sys, sys_lines: line_rx, bus, bus_rx, shared_features, system, prayer, network, privacy, apps, shelf, downloads, news, calendar, plugins, shots, updater, app_notify, phone_link, prefs: None, psalms: None, tasks_win: None, tasks, psalms_now: serde_json::json!({}), smtc: None, clip_seq: None }));
     APP.with(|a| *a.borrow_mut() = Some(app_rc.clone()));
 
     // HardwareMediaKeyHandling off, like nova.js: the island's own audio (the Psalms)

@@ -65,6 +65,7 @@ pub fn defaults() -> Map<String, Value> {
         ("privacyDots", json!(true)),
         // other apps' notifications on the island (1.8; they hold messages, so off until asked)
         ("appNotify", json!(false)),
+        ("phoneLink", json!(false)), // phone notifications over the LAN (phonelink.rs, port 47823): off until asked, it opens a port
         // Apps tab: apps with a window open come first (1.8)
         ("appsRunningFirst", json!(true)),
         // companion

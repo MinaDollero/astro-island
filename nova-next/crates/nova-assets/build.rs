@@ -397,6 +397,21 @@ const PATCHES: &[(&str, &str, &str)] = &[
 "##, r##"  <script src="views/verse.js"></script>
   <script src="views/lyrics.js"></script>
 "##),
+    // Phone Link (nova-app phonelink.rs, pages/views/phonelink.js): the island's
+    // bridge and the script; the tab and view are built by the script itself.
+    ("preload.js", r##"  network: () => ipcRenderer.invoke('net-get'),
+"##, r##"  network: () => ipcRenderer.invoke('net-get'),
+  phoneLinkGet: () => ipcRenderer.invoke('phonelink-get'),
+  phoneLinkPairCode: () => ipcRenderer.invoke('phonelink-pair-code'),
+  phoneLinkUnpair: () => ipcRenderer.invoke('phonelink-unpair'),
+  phoneLinkClear: () => ipcRenderer.invoke('phonelink-clear'),
+  onPhoneLink: on('phonelink'),
+  onPhoneLinkNotif: on('phonelink-notif'),
+"##),
+    ("index.html", r##"  <script src="views/lyrics.js"></script>
+"##, r##"  <script src="views/lyrics.js"></script>
+  <script src="views/phonelink.js"></script>
+"##),
 ];
 
 /// The file's bytes with this file's PATCHES made (each must match exactly once).

@@ -209,3 +209,12 @@ tiles/PRO badges/saved footer.
   discarded, title sim >=0.8, artist agreement when judgeable.
 - Coverage cost: تملي معاك Arabic loses Genius rescue, translations gone,
   table firm 6/10. FEED/exe rename as v17.
+
+## Update 2026-12-23 #15 (v19: Phone Link desktop)
+- TCP 47823, one JSON line in/out, pairing + notification shapes exact.
+  phoneLink default off, nothing listening until on. Code shown on Phone
+  tab with LAN IPv4, 10min validity, pairing remembered (salted hash),
+  lockout 5 fails/5min. Notifications memory-only cap 50 newest first.
+- Page: firewall-prompt line, honest states (unpaired/never-seen/
+  connected/silent+last seen), bind failure shown explicitly.
+- LAN plaintext by fixed format; replay possible on network.

@@ -786,6 +786,12 @@ pub fn handle(app: &Rc<RefCell<App>>, msg: Msg, src: Src) {
             }
             Value::Null
         }
+        // Phone Link (phonelink.rs): the island page's snapshot, a fresh pairing code
+        // when the page opens, unpair, and clearing the in-memory list
+        "phonelink-get" => app.borrow().phone_link.snapshot(),
+        "phonelink-pair-code" => app.borrow().phone_link.new_pair_code(),
+        "phonelink-unpair" => app.borrow().phone_link.unpair(),
+        "phonelink-clear" => app.borrow().phone_link.clear_notifications(),
         "open-settings" => {
             crate::prefs::open(None);
             Value::Null

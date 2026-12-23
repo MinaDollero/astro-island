@@ -197,6 +197,7 @@ dependencies = [
  "nova-sys",
  "nova-web",
  "serde_json",
+ "sha2",
  "webview2-com",
  "windows",
 ]

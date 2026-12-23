@@ -61,6 +61,14 @@
       },
       {
         "kind": "event",
+        "channel": "phonelink"
+      },
+      {
+        "kind": "event",
+        "channel": "phonelink-notif"
+      },
+      {
+        "kind": "event",
         "channel": "plugin-progress"
       },
       {
@@ -78,10 +86,6 @@
       {
         "kind": "event",
         "channel": "recording"
-      },
-      {
-        "kind": "event",
-        "channel": "verse-now"
       },
       {
         "kind": "event",
@@ -110,6 +114,14 @@
       {
         "kind": "event",
         "channel": "update"
+      },
+      {
+        "kind": "event",
+        "channel": "verse-now"
+      },
+      {
+        "kind": "event",
+        "channel": "verse-schedule"
       },
       {
         "kind": "event",
@@ -157,6 +169,22 @@
       },
       {
         "kind": "invoke",
+        "channel": "phonelink-clear"
+      },
+      {
+        "kind": "invoke",
+        "channel": "phonelink-get"
+      },
+      {
+        "kind": "invoke",
+        "channel": "phonelink-pair-code"
+      },
+      {
+        "kind": "invoke",
+        "channel": "phonelink-unpair"
+      },
+      {
+        "kind": "invoke",
         "channel": "plugins-active"
       },
       {
@@ -174,6 +202,18 @@
       {
         "kind": "invoke",
         "channel": "system-snapshot"
+      },
+      {
+        "kind": "invoke",
+        "channel": "verse-chapter"
+      },
+      {
+        "kind": "invoke",
+        "channel": "verse-get"
+      },
+      {
+        "kind": "invoke",
+        "channel": "verse-schedule-get"
       },
       {
         "kind": "send",
@@ -310,22 +350,6 @@
       {
         "kind": "send",
         "channel": "update-install"
-      },
-      {
-        "kind": "event",
-        "channel": "verse-schedule"
-      },
-      {
-        "kind": "invoke",
-        "channel": "verse-get"
-      },
-      {
-        "kind": "invoke",
-        "channel": "verse-chapter"
-      },
-      {
-        "kind": "invoke",
-        "channel": "verse-schedule-get"
       },
       {
         "kind": "send",
