@@ -14,7 +14,7 @@ use sha2::{Digest, Sha512};
 
 use crate::ctx::{now_ms, Ctx, Wake};
 
-pub const FEED: &str = "https://github.com/NOVA-TECH-KIT/nova-island/releases/latest/download/";
+pub const FEED: &str = "https://github.com/MinaDollero/nova-island/releases/latest/download/";
 const FIRST_MS: u64 = 60 * 1000;
 const EVERY_MS: u64 = 6 * 60 * 60 * 1000;
 const DAY_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
