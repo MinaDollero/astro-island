@@ -179,3 +179,13 @@ tiles/PRO badges/saved footer.
   Store Identity, screenshot folder.
 - NOTE: updater FEED still points at NOVA-TECH-KIT/nova-island, NOT
   MinaDollero/astro-island - decision needed to repoint.
+
+## Update 2026-12-23 #12 (v16: updater FEED repointed)
+- FEED = https://github.com/MinaDollero/astro-island/releases/latest/download/
+  (old NOVA-TECH-KIT path dead; Mina changed repo copy, this tree synced).
+- Rename consequence plainly: NSIS APP is build identity, so Start-menu
+  shortcut and installer's own displayed name still say Nova Island.
+  Changing that is a deliberate exe rename, not a string edit - not done.
+- Still pointing at old org (not changed, decision needed): news.json URL
+  (news.rs), plugins catalog/releases (nova-island-plugins), router
+  "github" link.
