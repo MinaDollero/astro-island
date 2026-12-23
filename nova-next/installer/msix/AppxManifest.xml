@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <!-- The Microsoft Store package of Nova Island (built by build.ps1, which fills in {VERSION}).
      Same identity, app path and startup task as 1.7.0's (reference/AppxManifest-1.7.0.xml), so
      the Store delivers it as an update; plus the notification listener for "App notifications on
@@ -31,7 +31,7 @@
     <rescap:Capability Name="runFullTrust" />
   </Capabilities>
   <Applications>
-    <Application Id="NovaIsland" Executable="app\Nova Island.exe" EntryPoint="Windows.FullTrustApplication">
+    <Application Id="NovaIsland" Executable="app\Astro-Island.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
        BackgroundColor="transparent"
        DisplayName="Astro Island"
@@ -41,7 +41,7 @@
         <uap:DefaultTile Wide310x150Logo="assets\Wide310x150Logo.png" Square310x310Logo="assets\LargeTile.png" Square71x71Logo="assets\SmallTile.png" />
       </uap:VisualElements>
       <Extensions>
-        <desktop:Extension Category="windows.startupTask" Executable="app\Nova Island.exe" EntryPoint="Windows.FullTrustApplication">
+        <desktop:Extension Category="windows.startupTask" Executable="app\Astro-Island.exe" EntryPoint="Windows.FullTrustApplication">
           <desktop:StartupTask TaskId="SlackStartup" Enabled="true" DisplayName="Astro Island" />
         </desktop:Extension>
       </Extensions>

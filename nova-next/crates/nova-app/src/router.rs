@@ -119,7 +119,7 @@ fn lyrics_source_ok(url: &str) -> bool {
     };
     let host = rest.split(['/', '?', '#']).next().unwrap_or("");
     let host = host.split(':').next().unwrap_or("");
-    ["genius.com", "lrclib.net"]
+    ["lrclib.net"]
         .iter()
         .any(|d| host == *d || host.ends_with(&format!(".{d}")))
 }

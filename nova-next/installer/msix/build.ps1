@@ -1,5 +1,5 @@
-﻿# Builds the Microsoft Store package (MSIX) of Nova Island, like the appx target did for 1.7:
-#   layout:  AppxManifest.xml (version filled in), assets\ (build\appx), app\Nova Island.exe
+﻿# Builds the Microsoft Store package (MSIX) of Astro Island, like the appx target did for 1.7:
+#   layout:  AppxManifest.xml (version filled in), assets\ (build\appx), app\Astro-Island.exe
 #   package: makeappx from the Windows SDK. Not signed: the Store signs it.
 # Output: <target>\dist\Nova-Island-<version>-Store.msix (target: -Target, else CARGO_TARGET_DIR, else nova-next\target)
 #   powershell -ExecutionPolicy Bypass -File nova-next\installer\msix\build.ps1
@@ -26,7 +26,7 @@ if (Test-Path $layout) { Remove-Item $layout -Recurse -Force }
 New-Item -ItemType Directory -Force "$layout\assets", "$layout\app" | Out-Null
 (Get-Content "$here\AppxManifest.xml" -Raw).Replace('{VERSION}', $version) | Set-Content "$layout\AppxManifest.xml" -Encoding utf8
 Copy-Item "$root\build\appx\*.png" "$layout\assets\"
-Copy-Item "$target\release\nova-island.exe" "$layout\app\Nova Island.exe"
+Copy-Item "$target\release\nova-island.exe" "$layout\app\Astro-Island.exe"
 
 $sdk = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin' -Directory | Where-Object { $_.Name -match '^10\.' } | Sort-Object Name -Descending |
   ForEach-Object { "$($_.FullName)\x64\makeappx.exe" } | Where-Object { Test-Path $_ } | Select-Object -First 1

@@ -1,11 +1,11 @@
-[package]
+﻿[package]
 name = "nova-app"
 version = "1.8.7"
 edition = "2021"
 publish = false
 description = "Astro Island"
 
-# The app binary. Packaging renames it to "Nova Island.exe" (Cargo names can't have spaces).
+# The app binary. Packaging renames it to "Astro-Island.exe" (Cargo names can't have spaces).
 [[bin]]
 name = "nova-island"
 path = "src/main.rs"

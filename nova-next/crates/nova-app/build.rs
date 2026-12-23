@@ -1,4 +1,4 @@
-// The exe's own resources: Nova's icon (resource 1: Explorer, the taskbar, the windows) and its
+﻿// The exe's own resources: Nova's icon (resource 1: Explorer, the taskbar, the windows) and its
 // version info (name, publisher, version), from build/icon.ico and this package's version.
 use std::{env, fs, path::PathBuf};
 
@@ -32,7 +32,7 @@ BEGIN
       VALUE "FileVersion", "{v}"
       VALUE "InternalName", "Nova Island"
       VALUE "LegalCopyright", "Copyright (C) 2026 AmerTech. GPL v3."
-      VALUE "OriginalFilename", "Nova Island.exe"
+      VALUE "OriginalFilename", "Astro-Island.exe"
       VALUE "ProductName", "Astro Island"
       VALUE "ProductVersion", "{v}"
     END

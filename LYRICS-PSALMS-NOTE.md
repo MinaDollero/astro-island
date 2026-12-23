@@ -189,3 +189,23 @@ tiles/PRO badges/saved footer.
 - Still pointing at old org (not changed, decision needed): news.json URL
   (news.rs), plugins catalog/releases (nova-island-plugins), router
   "github" link.
+
+## Update 2026-12-23 #13 (v17: exe rename approved)
+- NSIS APP="Astro Island", APPEXE="Astro-Island.exe", File /oname, install
+  folder Programs\Astro Island, shortcut Astro Island.lnk, MSIX Executable
+  app\Astro-Island.exe. Cargo bin/crates/data paths/FEED/URLs unchanged.
+- Final installer filename: Astro-Island-Setup-1.8.7.exe (version from
+  nova-app Cargo.toml). That exact name MUST be latest.yml path and the
+  release asset name or first update fails.
+- New uninstall entry HKCU\...\Uninstall\Astro Island. Old entry untouched
+  for manual removal: HKCU\...\Uninstall\a9c08701-fc32-5535-8c18-9dda7436a24c
+  (DisplayName Nova Island, or Astro Island if v15 overwrote same key).
+
+## Update 2026-12-23 #14 (v18: LRCLIB only)
+- Genius deleted entirely (grep clean, allowlist lrclib.net only).
+  Translation always none-available. Cache v3.
+- Forgiving LRCLIB: cleaned query, /get -> artist+title search ->
+  title-only, 14s deadline, duration <=3s, missing duration ranked not
+  discarded, title sim >=0.8, artist agreement when judgeable.
+- Coverage cost: تملي معاك Arabic loses Genius rescue, translations gone,
+  table firm 6/10. FEED/exe rename as v17.

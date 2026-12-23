@@ -7,8 +7,8 @@
 // slots, the middle one is always the current line, and the window moves as the track plays
 // (browser sessions too, via renderer.js mediaPos, the same interpolated position as the seek
 // bar). Arabic/English switch (one in the strip, one in the overlay, kept in sync): the
-// song's own language by default, the other side only when a published translation was found -
-// never a machine translation; no translation says so plainly. Attribution lives in the
+// song's own language by default; LRCLIB (the only source) has no translation variant, so
+// the other side always says لا توجد ترجمة متاحة plainly - never a machine translation. Attribution lives in the
 // overlay only, so the strip stays clean. The strip's height is reserved in every state
 // (loading / not-found / instrumental / no-track are one compact line in the same box), so
 // nothing in the media view jumps as lyrics arrive. Clicking a timed slot seeks there.
@@ -16,8 +16,9 @@
 // Fetching follows the track whether or not the overlay is open - the strip is always on show
 // in the expanded media tab, so the lyrics are fetched on load and on every track change
 // (never with no track; the backend caches 50 tracks on disk for a week, so a repeat track is
-// instant). The backend asks LRCLIB first, then Genius, and answers within ~7 s worst
-// case, usually under a second; the watchdog below only fires if that contract breaks.
+// instant). The backend asks LRCLIB alone (exact get, artist+title search, title-only
+// search inside one deadline) and answers within ~14 s worst case, usually under a
+// second; the watchdog below only fires if that contract breaks.
 // One fetch per track:
 // a sequence guard drops stale answers, and a fetch that did not know the duration is retried
 // once when it becomes known. The language switch is instant from memory when the variant
@@ -135,7 +136,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = LyricsWind
   let keyDur = 0; // duration that fetch knew (0 = unknown: retry once it is known)
   let retried = false;
   let status = 'no-track'; // last message kind, or 'ok' while lines are on show
-  let result = null; // last ok payload (original + optional translation)
+  let result = null; // last ok payload (original only; translation is always null)
   let viewLang = 'ar'; // language on show; default is the song's own
   let lines = []; // active variant lines [{t, text}]
   let current = -2; // current index in `lines` (-1 = before the first)
@@ -148,7 +149,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = LyricsWind
   };
 
   // The variant for a language: the original when it is the song's language,
-  // the published translation when it matches, else null (none available).
+  // else null - LRCLIB has no translation variant to show.
   function variantFor(lang) {
     if (!result) return null;
     if (lang === result.lang) {
@@ -201,7 +202,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = LyricsWind
       s.windowEl.hidden = false;
     }
     lines = v.lines.map((l) => ({ t: typeof l.t === 'number' ? l.t : null, text: l.text || '' }));
-    const kindLabel = v.kind === 'published-translation' ? 'ترجمة منشورة' : 'الكلمات الأصلية';
+    const kindLabel = 'الكلمات الأصلية';
     srcEl.textContent = v.attribution ? `${v.attribution} • ${kindLabel}` : kindLabel;
     srcEl.dataset.url = v.url || '';
     srcEl.hidden = false;
@@ -236,10 +237,10 @@ if (typeof module !== 'undefined' && module.exports) module.exports = LyricsWind
     // blanking it to "loading" and dropping switch clicks was the hang).
     // Only a first fetch with nothing held shows the loading message.
     if (!result) showMsg('loading'); else syncLangBtns();
-    // Watchdog: backend deadline is ~7 s; never sit on "loading" past 9 s.
+    // Watchdog: backend deadline is ~14 s; never sit on "loading" past 16 s.
     const watchdog = setTimeout(() => {
       if (mine === seq) { fetching = false; pendingLang = null; if (!result) showMsg('not-found'); else syncLangBtns(); }
-    }, 9000);
+    }, 16000);
     bridge.lyrics({ title: tr.title, artist: tr.artist, dur: tr.dur })
       .then((r) => { clearTimeout(watchdog); if (mine === seq) showResult(r); })
       .catch(() => {

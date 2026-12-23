@@ -18,11 +18,15 @@ SetCompressor /SOLID lzma
 !include "WordFunc.nsh"
 !include "LogicLib.nsh"
 
-!define APP "Nova Island" ; build identity: exe name, install folder, shortcuts target
+!define APP "Astro Island" ; installer title, install folder, shortcut name
+!define APPEXE "Astro-Island.exe" ; installed exe name (explicit, no space)
+!define OLDAPP "Nova Island" ; pre-rename identity: old shortcuts + %LOCALAPPDATA%\Nova Island\EBWebView data path (must not move)
 !define DISPLAY "Astro Island" ; user-visible name
 !define PUBLISHER "AmerTech"
-; electron-builder's UUID v5 of the appId com.dynamicnova.app: keeps one entry in Installed apps
-!define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\a9c08701-fc32-5535-8c18-9dda7436a24c"
+; Astro Island is a separate install with its own Installed-apps entry. The old Nova Island
+; entry (HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\a9c08701-fc32-5535-8c18-9dda7436a24c,
+; electron-builder's UUID v5 of com.dynamicnova.app) is left untouched for manual removal.
+!define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Astro Island"
 !define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
 !define RUN_VALUE "electron.app.Nova Island"
 !define WEBVIEW2 "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
@@ -74,7 +78,7 @@ Var IsUpdate
 ; Starts Nova Island as the signed-in user, also from an installer that has admin rights (a 1.7
 ; install in Program Files): Explorer starts it, so it never runs as admin.
 !macro StartApp
-  Exec '"$WINDIR\explorer.exe" "$INSTDIR\${APP}.exe"'
+  Exec '"$WINDIR\explorer.exe" "$INSTDIR\${APPEXE}"'
 !macroend
 
 Function RunApp
@@ -96,15 +100,15 @@ FunctionEnd
 
 ; Nova Island is running (1.7 or 1.8): close it, with the WebView2 / Electron processes it started
 !macro CloseApp
-  nsExec::Exec 'taskkill /F /T /IM "${APP}.exe"'
+  nsExec::Exec 'taskkill /F /T /IM "${APPEXE}"'
   Pop $0
   Sleep 800
   ; (1.8.7) until the old exe can be written (up to 10 s): a copy still closing kept it locked,
   ; the File below then failed without a word in a silent update, and the old version stayed
   StrCpy $R8 0
-  ${DoWhile} ${FileExists} "$INSTDIR\${APP}.exe"
+  ${DoWhile} ${FileExists} "$INSTDIR\${APPEXE}"
     ClearErrors
-    FileOpen $R9 "$INSTDIR\${APP}.exe" a
+    FileOpen $R9 "$INSTDIR\${APPEXE}" a
     ${IfNot} ${Errors}
       FileClose $R9
       ${Break}
@@ -130,16 +134,16 @@ Function .onInit
   ; folder holds the uninstaller, with the app in it or in its "Nova Island" subfolder
   ReadRegStr $0 HKCU "${UNINST_KEY}" "InstallLocation"
   ${If} $0 != ""
-  ${AndIf} ${FileExists} "$0\${APP}.exe"
+  ${AndIf} ${FileExists} "$0\${APPEXE}"
     StrCpy $INSTDIR $0
   ${Else}
     ReadRegStr $0 HKCU "${UNINST_KEY}" "UninstallString"
     ${If} $0 != ""
       ${WordFind} $0 '"' "+1" $1
       ${GetParent} $1 $2
-      ${If} ${FileExists} "$2\${APP}\${APP}.exe"
+      ${If} ${FileExists} "$2\${APP}\${APPEXE}"
         StrCpy $INSTDIR "$2\${APP}"
-      ${ElseIf} ${FileExists} "$2\${APP}.exe"
+      ${ElseIf} ${FileExists} "$2\${APPEXE}"
         StrCpy $INSTDIR $2
       ${EndIf}
     ${EndIf}
@@ -185,6 +189,8 @@ Function .onInit
 FunctionEnd
 
 Section "Install"
+  nsExec::Exec 'taskkill /F /T /IM "${OLDAPP}.exe"' ; pre-rename copy (same window class)
+  Pop $0
   !insertmacro CloseApp
   SetOutPath "$INSTDIR"
 
@@ -200,24 +206,19 @@ Section "Install"
     Delete "$INSTDIR\LICENSE.electron.txt"
     Delete "$INSTDIR\LICENSES.chromium.html"
   ${EndIf}
-  Delete "$INSTDIR\uninstallerIcon.ico" ; 1.7's (the entry now uses the exe's own icon)
-  ; 1.7 kept its uninstaller one folder up ("…\Programs\Dynamic Nova")
-  ${GetParent} "$INSTDIR" $0
-  ${If} ${FileExists} "$0\Uninstall ${APP}.exe"
-    Delete "$0\Uninstall ${APP}.exe"
-    Delete "$0\uninstallerIcon.ico"
-  ${EndIf}
+  Delete "$INSTDIR\uninstallerIcon.ico" ; 1.7 leftover if reusing a folder
+  ; the old Nova Island install/entry is left untouched (separate app, manual removal)
   ; 1.7's update downloads (the last one is often ~110 MB)
   RMDir /r "$LOCALAPPDATA\nova-island-updater\pending"
 
   ; (1.8.7) a write that fails is tried again, then said: never the old version left in place
   ; quietly as if updated
   ClearErrors
-  File "/oname=${APP}.exe" "${EXE}"
+  File "/oname=${APPEXE}" "${EXE}"
   ${If} ${Errors}
     Sleep 2000
     ClearErrors
-    File "/oname=${APP}.exe" "${EXE}"
+    File "/oname=${APPEXE}" "${EXE}"
   ${EndIf}
   ${If} ${Errors}
     SetErrorLevel 2
@@ -232,7 +233,7 @@ Section "Install"
   WriteRegStr HKCU "${UNINST_KEY}" "Publisher" "${PUBLISHER}"
   WriteRegStr HKCU "${UNINST_KEY}" "Comments" "A living island for your Windows desktop"
   WriteRegStr HKCU "${UNINST_KEY}" "URLInfoAbout" "https://github.com/NOVA-TECH-KIT/nova-island"
-  WriteRegStr HKCU "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\${APP}.exe,0"
+  WriteRegStr HKCU "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\${APPEXE},0"
   WriteRegStr HKCU "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINST_KEY}" "UninstallString" '"$INSTDIR\Uninstall ${APP}.exe"'
   WriteRegStr HKCU "${UNINST_KEY}" "QuietUninstallString" '"$INSTDIR\Uninstall ${APP}.exe" /S'
@@ -242,19 +243,19 @@ Section "Install"
   WriteRegDWORD HKCU "${UNINST_KEY}" "EstimatedSize" $0
 
   ; shortcuts: the Start menu always; the desktop on a new install, and kept as it is on an update
-  Delete "$SMPROGRAMS\${APP}.lnk" ; pre-rename shortcut
-  CreateShortcut "$SMPROGRAMS\${DISPLAY}.lnk" "$INSTDIR\${APP}.exe" "" "$INSTDIR\${APP}.exe" 0
+  Delete "$SMPROGRAMS\${OLDAPP}.lnk" ; pre-rename shortcut
+  CreateShortcut "$SMPROGRAMS\${DISPLAY}.lnk" "$INSTDIR\${APPEXE}" "" "$INSTDIR\${APPEXE}" 0
   ${If} $IsUpdate == 0
-  ${OrIf} ${FileExists} "$DESKTOP\${APP}.lnk"
+  ${OrIf} ${FileExists} "$DESKTOP\${OLDAPP}.lnk"
   ${OrIf} ${FileExists} "$DESKTOP\${DISPLAY}.lnk"
-    Delete "$DESKTOP\${APP}.lnk"
-    CreateShortcut "$DESKTOP\${DISPLAY}.lnk" "$INSTDIR\${APP}.exe" "" "$INSTDIR\${APP}.exe" 0
+    Delete "$DESKTOP\${OLDAPP}.lnk"
+    CreateShortcut "$DESKTOP\${DISPLAY}.lnk" "$INSTDIR\${APPEXE}" "" "$INSTDIR\${APPEXE}" 0
   ${EndIf}
 
   ; Start with Windows, if it was on: the new path (1.7's could point at a folder that moved)
   ReadRegStr $0 HKCU "${RUN_KEY}" "${RUN_VALUE}"
   ${If} $0 != ""
-    WriteRegStr HKCU "${RUN_KEY}" "${RUN_VALUE}" '"$INSTDIR\${APP}.exe"'
+    WriteRegStr HKCU "${RUN_KEY}" "${RUN_VALUE}" '"$INSTDIR\${APPEXE}"'
   ${EndIf}
 
   ; electron-updater's "--force-run": start it again after a silent update
@@ -274,17 +275,17 @@ FunctionEnd
 
 Section "Uninstall"
   !insertmacro CloseApp
-  Delete "$INSTDIR\${APP}.exe"
+  Delete "$INSTDIR\${APPEXE}"
   Delete "$INSTDIR\Uninstall ${APP}.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\${DISPLAY}.lnk"
-  Delete "$SMPROGRAMS\${APP}.lnk"
+  Delete "$SMPROGRAMS\${OLDAPP}.lnk"
   Delete "$DESKTOP\${DISPLAY}.lnk"
-  Delete "$DESKTOP\${APP}.lnk"
+  Delete "$DESKTOP\${OLDAPP}.lnk"
   DeleteRegValue HKCU "${RUN_KEY}" "${RUN_VALUE}"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "${RUN_VALUE}"
   DeleteRegKey HKCU "${UNINST_KEY}"
   ; WebView2's cache; the settings in %APPDATA%\dynamic-nova stay, like 1.7
-  RMDir /r "$LOCALAPPDATA\${APP}\EBWebView"
-  RMDir "$LOCALAPPDATA\${APP}"
+  RMDir /r "$LOCALAPPDATA\${OLDAPP}\EBWebView"
+  RMDir "$LOCALAPPDATA\${OLDAPP}"
 SectionEnd
