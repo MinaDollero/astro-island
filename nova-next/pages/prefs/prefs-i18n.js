@@ -327,6 +327,27 @@
     "Processor and memory use while it's closed": 'استخدام المعالج والذاكرة وهي مغلقة',
     "The next Agpeya hour while it's closed": 'ساعة الأجبية التالية وهي مغلقة',
     'Taskbar view': 'العرض في شريط المهام',
+    // Licence row (Settings > General)
+    'Licence': 'الترخيص',
+    'Manage': 'إدارة',
+    'Activate': 'تفعيل',
+    'Checking…': 'جارٍ التحقق…',
+    'Remove this device': 'إزالة هذا الجهاز',
+    'Free - no key': 'مجاني - بدون مفتاح',
+    'Pro': 'Pro',
+    'Key expired': 'انتهى المفتاح',
+    'This key is in use on another machine': 'هذا المفتاح مستخدم على جهاز آخر',
+    'This key was not recognised': 'لم يتم التعرف على هذا المفتاح',
+    'This key is not active': 'هذا المفتاح غير مفعّل',
+    'The licence reply could not be verified': 'تعذّر التحقق من رد الترخيص',
+    'Could not check the licence for over a week - Pro features are off until it can': 'تعذّر التحقق من الترخيص منذ أكثر من أسبوع - مزايا Pro متوقفة حتى يتم التحقق',
+    'Could not reach the licence server yet': 'تعذّر الوصول إلى خادم الترخيص بعد',
+    'Checking the licence…': 'جارٍ التحقق من الترخيص…',
+    'This key is already active on another machine. Free it from the panel, then activate here.': 'هذا المفتاح مفعّل بالفعل على جهاز آخر. حرّره من اللوحة ثم فعّله هنا.',
+    'Type your key to turn on Pro features on this device.': 'اكتب مفتاحك لتفعيل مزايا Pro على هذا الجهاز.',
+    'That key does not look right. It should look like ASTRO-XXXX-XXXX-XXXX-XXXX.': 'هذا المفتاح لا يبدو صحيحًا. يجب أن يكون على شكل ASTRO-XXXX-XXXX-XXXX-XXXX.',
+    'Licence removed from this device': 'أُزيل الترخيص من هذا الجهاز',
+    'Give the island a new look. Madar and Original Nova are free; the rest come with Pro.': 'امنح الجزيرة مظهرًا جديدًا. Madar وOriginal Nova مجانيان، والباقي مع Pro.',
     // Gaming page
     'Gaming': 'الألعاب',
     'Gaming mode': 'وضع الألعاب',
@@ -392,6 +413,7 @@
     return `${n} ${n % 100 >= 3 && n % 100 <= 10 ? few : many}`;
   };
   // texts the page builds with numbers or names in them
+  const MONTHS = { January: 'يناير', February: 'فبراير', March: 'مارس', April: 'أبريل', May: 'مايو', June: 'يونيو', July: 'يوليو', August: 'أغسطس', September: 'سبتمبر', October: 'أكتوبر', November: 'نوفمبر', December: 'ديسمبر' };
   const PATTERNS = [
     [/^Place (\d+)$/, (m) => `المكان ${m[1]}`],
     [/^(\d+) glasses$/, (m) => count(m[1], ['كوب واحد', 'كوبان', 'أكواب', 'كوبًا'])],
@@ -408,6 +430,9 @@
     [/^(.+) installed$/, (m) => `ثُبّتت ${m[1]}`],
     [/^⬇ ([\d,]+) installs$/, (m) => `⬇ ${m[1]} تثبيت`],
     [/^Additional games \((\d+)\)$/, (m) => `ألعاب إضافية (${m[1]})`],
+    [/^Pro until (\d+) (\w+) (\d+)$/, (m) => `Pro حتى ${m[1]} ${MONTHS[m[2]] || m[2]} ${m[3]}`],
+    [/^Key expired on (\d+) (\w+) (\d+)$/, (m) => `انتهى المفتاح في ${m[1]} ${MONTHS[m[2]] || m[2]} ${m[3]}`],
+    [/^Key (.+) on this device\.$/, (m) => `المفتاح ${m[1]} على هذا الجهاز.`],
   ];
   const ATTRS = ['placeholder', 'title', 'aria-label'];
   const tidy = (t) => t.replace(/\s+/g, ' ').trim();

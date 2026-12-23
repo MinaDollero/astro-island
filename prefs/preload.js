@@ -39,4 +39,8 @@ contextBridge.exposeInMainWorld('prefs', {
   onShowPage: on('show-page'),
   gamingStats: () => ipcRenderer.invoke('gaming-stats'),
   gamingGamesPick: () => ipcRenderer.invoke('gaming-games-pick'),
+  licence: () => ipcRenderer.invoke('licence-get'),
+  licenceActivate: (key) => ipcRenderer.invoke('licence-activate', key),
+  licenceRemove: () => ipcRenderer.invoke('licence-remove'),
+  onLicence: on('licence'),
 });

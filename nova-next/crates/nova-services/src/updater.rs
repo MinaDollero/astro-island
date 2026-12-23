@@ -15,6 +15,10 @@ use sha2::{Digest, Sha512};
 use crate::ctx::{now_ms, Ctx, Wake};
 
 pub const FEED: &str = "https://github.com/MinaDollero/astro-island/releases/latest/download/";
+/// The licence panel's reply-signing secret (licence.rs). It ships inside the app, so it is
+/// not a secret from users: it stops a fake server handing a patched app a made-up answer
+/// without also carrying the key.
+pub const LICENCE_SECRET: &str = "34a47013b0f487749d7bcbbbbca3e61a9435841cfe055c075a8008d9d09b7181";
 const FIRST_MS: u64 = 60 * 1000;
 const EVERY_MS: u64 = 6 * 60 * 60 * 1000;
 const DAY_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;

@@ -83,6 +83,9 @@ impl Glass {
     pub fn island_features(&self, f: &nova_core::features::Features) -> Value {
         let p = self.perf(f);
         let mut v = f.get();
+        // a paid theme the licence map closes falls back to the default look on the
+        // island only; the saved theme preference is never rewritten
+        v["theme"] = json!(nova_services::licence::effective_theme(v["theme"].as_str().unwrap_or("original")));
         v["noBlur"] = json!(p.no_blur);
         v["noAnimations"] = json!(p.no_animations);
         v["glassFreeze"] = json!(p.glass_freeze);
@@ -91,7 +94,7 @@ impl Glass {
     }
 
     fn glass_wanted(&self, f: &nova_core::features::Features) -> bool {
-        let theme = f.get()["theme"].as_str().unwrap_or("original").to_string();
+        let theme = nova_services::licence::effective_theme(f.get()["theme"].as_str().unwrap_or("original"));
         !self.perf(f).no_blur && !nova_core::features::SOLID_THEMES.contains(&theme.as_str())
     }
 

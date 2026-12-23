@@ -43,7 +43,7 @@ $('#themes').innerHTML = THEMES.map(([id, name, desc]) => `
       <span class="th-pill wide"><i class="th-ear l"></i><i class="th-ear r"></i><i class="th-art"></i><span class="th-song">Golden Hour</span><i class="th-eq"><i></i><i></i><i></i><i></i></i></span>
       <i class="th-check" aria-hidden="true"></i>
     </span>
-    <span class="th-meta"><b>${name}</b><small>${desc}</small>${GLASS_THEMES.includes(id) ? '' : '<em>Lighter</em>'}</span>
+    <span class="th-meta"><b>${name}</b><i class="pro-badge" data-pro="themes" hidden>PRO</i><small>${desc}</small>${GLASS_THEMES.includes(id) ? '' : '<em>Lighter</em>'}</span>
   </button>`).join('');
 $('#themes').addEventListener('click', (e) => {
   const card = e.target.closest('.th-card');
@@ -558,3 +558,70 @@ async function pollGaming() {
 }
 setInterval(pollGaming, 1000);
 pollGaming();
+
+// ---- licence (licence.rs): the features map drives the PRO badges and the gated
+// switches. A switch the map closes is disabled here and stops behaving in the app,
+// but its saved setting is never rewritten.
+const FREE_THEMES = ['madar', 'original'];
+const GATED_SWITCHES = { taskbarStrip: 'taskbar', gamingMode: 'gaming', phoneLink: 'phonelink' };
+let licence = null;
+const licDate = (ms) => new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+function licenceText(l) {
+  if (!l || !l.hasKey) return 'Free - no key';
+  switch (l.state) {
+    case 'pro': return l.expires ? `Pro until ${licDate(l.expires)}` : 'Pro';
+    case 'expired': return l.expires ? `Key expired on ${licDate(l.expires)}` : 'Key expired';
+    case 'device_limit': return 'This key is in use on another machine';
+    case 'unknown': return 'This key was not recognised';
+    case 'inactive': return 'This key is not active';
+    case 'bad-signature': return 'The licence reply could not be verified';
+    case 'stale': return 'Could not check the licence for over a week - Pro features are off until it can';
+    default: return l.unreachable ? 'Could not reach the licence server yet' : 'Checking the licence…';
+  }
+}
+function showLicence(l) {
+  if (!l) return;
+  licence = l;
+  const allowed = l.features || {};
+  $('#licence-state').textContent = licenceText(l);
+  $('#licence-remove').hidden = !l.hasKey;
+  const note = $('#licence-note');
+  note.textContent = l.state === 'device_limit'
+    ? 'This key is already active on another machine. Free it from the panel, then activate here.'
+    : l.hasKey && l.keyHint ? `Key ${l.keyHint} on this device.` : 'Type your key to turn on Pro features on this device.';
+  // badges show while the feature is gated for this user; the map decides
+  $$('[data-pro]').forEach((b) => { b.hidden = !!allowed[b.dataset.pro]; });
+  $$('[data-feature]').forEach((el) => {
+    const gate = GATED_SWITCHES[el.dataset.feature];
+    if (gate) el.disabled = !allowed[gate];
+  });
+  $$('.th-card').forEach((c) => { c.disabled = !allowed.themes && !FREE_THEMES.includes(c.dataset.theme); });
+}
+$('#licence-open')?.addEventListener('click', () => {
+  const panel = $('#licence-panel');
+  panel.hidden = !panel.hidden;
+  if (!panel.hidden) $('#licence-key').focus();
+});
+$('#licence-activate')?.addEventListener('click', async () => {
+  const key = $('#licence-key').value.trim();
+  if (!key) { nope($('#licence-key')); return; }
+  const btn = $('#licence-activate');
+  btn.disabled = true;
+  btn.textContent = 'Checking…';
+  const l = await api.licenceActivate(key).catch(() => null);
+  btn.disabled = false;
+  btn.textContent = 'Activate';
+  if (l?.error === 'bad-key') {
+    $('#licence-note').textContent = 'That key does not look right. It should look like ASTRO-XXXX-XXXX-XXXX-XXXX.';
+    nope($('#licence-key'));
+    return;
+  }
+  if (l) { showLicence(l); saved(licenceText(l)); }
+});
+$('#licence-remove')?.addEventListener('click', async () => {
+  const l = await api.licenceRemove().catch(() => null);
+  $('#licence-key').value = '';
+  if (l) { showLicence(l); saved('Licence removed from this device'); }
+});
+api.onLicence?.(showLicence);
+api.licence?.().then(showLicence).catch(() => {});

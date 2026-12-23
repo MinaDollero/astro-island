@@ -172,7 +172,7 @@ pub fn on_line(app: &Rc<RefCell<App>>, line: &Value) {
         let a = app.borrow();
         let f = &a.core.features;
         (
-            f.bool("taskbarStrip"),
+            f.bool("taskbarStrip") && nova_services::licence::allowed("taskbar"),
             // closed (pill or thin line) and the island itself showing: user-hidden and
             // full-screen-with-Hide-in-full-screen hide the strip with the island. The
             // full-screen state is core's (set from this same line in drain_sys), so the

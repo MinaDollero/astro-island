@@ -115,6 +115,7 @@ pub struct App {
     pub updater: Arc<nova_services::updater::Updater>,
     pub app_notify: Arc<nova_services::appnotify::AppNotify>,
     pub phone_link: Arc<phonelink::PhoneLink>,
+    pub licence: Arc<nova_services::licence::Licence>,
     pub calendar: Arc<nova_services::calendar::service::Calendar>,
     pub plugins: Arc<nova_services::plugins::Plugins>,
     /// the to-do list of the built-in Tasks plugin (1.8.3)
@@ -324,6 +325,27 @@ pub fn after_change(a: &Rc<RefCell<App>>) {
     drop(s);
     if let Some(ms) = capture_in {
         schedule_capture(hwnd, ms);
+    }
+}
+
+/// The licence state changed (activation, the 6-hour check, removal): the gated switches
+/// re-apply at once. Saved feature prefs are never rewritten — a paid switch the map
+/// closes simply stops behaving until the map opens it again.
+pub fn apply_licence(a: &Rc<RefCell<App>>) {
+    let (snap, island_f, prefs_page) = {
+        let s = a.borrow();
+        let now = s.core.features.get();
+        s.phone_link.set_enabled(now["phoneLink"] == true && nova_services::licence::allowed("phonelink"));
+        taskbar::set_enabled(now["taskbarStrip"] == true && nova_services::licence::allowed("taskbar"));
+        (s.licence.snapshot(), s.glass.island_features(&s.core.features), s.prefs.as_ref().map(|p| p.page.clone()))
+    };
+    if !nova_services::licence::allowed("gaming") {
+        gaming::set_enabled(a, false);
+    }
+    let s = a.borrow();
+    (s.core.send)("features", island_f);
+    if let Some(p) = prefs_page {
+        p.event("licence", snap);
     }
 }
 
@@ -605,7 +627,8 @@ pub fn features_changed(a: &Rc<RefCell<App>>, before: &Value) {
         s.app_notify.set_enabled(now["appNotify"] == true);
     }
     if now["phoneLink"] != before["phoneLink"] {
-        s.phone_link.set_enabled(now["phoneLink"] == true);
+        // gated by the licence map (free by default): the saved switch is never rewritten
+        s.phone_link.set_enabled(now["phoneLink"] == true && nova_services::licence::allowed("phonelink"));
     }
     if now["autoMuteAds"] != before["autoMuteAds"] {
         let _ = s.sys.send(if now["autoMuteAds"] == true { "automute on".into() } else { "automute off".into() });
@@ -619,7 +642,7 @@ pub fn features_changed(a: &Rc<RefCell<App>>, before: &Value) {
         gaming::set_enabled(a, false);
     }
     if now["taskbarStrip"] != before["taskbarStrip"] {
-        taskbar::set_enabled(now["taskbarStrip"] == true);
+        taskbar::set_enabled(now["taskbarStrip"] == true && nova_services::licence::allowed("taskbar"));
     }
     // Settings › Island › Size: the page zooms and the window scales with it (core::set_zoom
     // relayouts around the anchor); the glass is captured again for the new shape
@@ -907,11 +930,18 @@ fn run() -> Result<(), String> {
         let bus = bus.clone();
         phonelink::PhoneLink::new(dir.clone(), Arc::new(move |ch, v| bus.event(ch, v)))
     };
-    if features.bool("phoneLink") {
+    // the licence (licence.rs): no key stored means no network call at all; with one, a
+    // check at startup and every 6 hours, off the UI thread. State changes re-apply the
+    // gated switches on the window thread through the bus.
+    let licence = {
+        let bus = bus.clone();
+        nova_services::licence::Licence::new(ctx.clone(), Arc::new(move || bus.ui(|a| apply_licence(a))))
+    };
+    if features.bool("phoneLink") && nova_services::licence::allowed("phonelink") {
         phone_link.set_enabled(true);
     }
     let shots = nova_services::screenshot::Screenshots::new(ctx.clone(), shelf.clone());
-    let app_rc = Rc::new(RefCell::new(App { core: core::Core::new(win, send, Store::new(dir.clone()), features), glass: glass::Glass::new(), env: None, page: None, sys, sys_lines: line_rx, bus, bus_rx, shared_features, system, prayer, network, privacy, apps, shelf, downloads, news, calendar, plugins, shots, updater, app_notify, phone_link, prefs: None, psalms: None, tasks_win: None, tasks, psalms_now: serde_json::json!({}), smtc: None, clip_seq: None }));
+    let app_rc = Rc::new(RefCell::new(App { core: core::Core::new(win, send, Store::new(dir.clone()), features), glass: glass::Glass::new(), env: None, page: None, sys, sys_lines: line_rx, bus, bus_rx, shared_features, system, prayer, network, privacy, apps, shelf, downloads, news, calendar, plugins, shots, updater, app_notify, phone_link, licence, prefs: None, psalms: None, tasks_win: None, tasks, psalms_now: serde_json::json!({}), smtc: None, clip_seq: None }));
     APP.with(|a| *a.borrow_mut() = Some(app_rc.clone()));
 
     // HardwareMediaKeyHandling off, like nova.js: the island's own audio (the Psalms)

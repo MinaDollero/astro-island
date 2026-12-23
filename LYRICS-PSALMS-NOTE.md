@@ -237,3 +237,13 @@ tiles/PRO badges/saved footer.
 - LHM WMI temp: offline dash + plain status (not installed vs not running),
   never derived. FPS dash always (ETW needs admin, not implemented, no
   fake). GPU PDH, latency TCP connect 1.1.1.1:443 labelled.
+
+## Update 2026-12-23 #18 (v22: licence check)
+- Real endpoint, fp=sha256 MachineGuid hex, HMAC verify before trust,
+  secret const next to FEED. No key = no network. Startup+6h checks,
+  verified cache licence.json re-verified on load, 7-day offline grace,
+  bad sig not licensed/not cached. Map-driven gating (phonelink free
+  default; Madar+Original themes free, others paid; bluetooth/oneclick
+  gate-ready, not built). Licence row EN/AR + Activate/Remove panel.
+- Live endpoint probe NOT performed (approval timed out); first real
+  activation is live proof.

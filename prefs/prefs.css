@@ -296,3 +296,17 @@ body.searching .chip.miss { display: none !important; }
 .gaming-live span { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; }
 .gaming-live small { font-size: 10.5px; letter-spacing: .04em; color: var(--text-3); white-space: nowrap; }
 .gaming-live b { font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums; }
+
+/* licence panel (Settings › General › Licence) and gated switches */
+.licence-panel[hidden] { display: none; }
+.licence-form { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.licence-form input {
+  flex: 1; min-width: 220px; height: 32px; padding: 0 12px; border: 0; border-radius: 8px; outline: none;
+  background: rgba(0, 0, 0, .3); box-shadow: inset 0 0 0 1px var(--stroke); color: #fff;
+  font-size: 13px; letter-spacing: .04em; text-transform: uppercase;
+}
+.licence-form input:focus { box-shadow: inset 0 0 0 1px rgba(111, 140, 255, .7); }
+.sw:disabled { opacity: .4; cursor: not-allowed; }
+.th-card:disabled { opacity: .55; cursor: not-allowed; }
+.th-card:disabled:hover { transform: none; }
+.th-meta .pro-badge { align-self: center; }

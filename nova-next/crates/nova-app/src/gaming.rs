@@ -256,7 +256,8 @@ pub fn toggle_hidden() {
 /// Called with each nova-sys line (~500 ms), like taskbar::on_line.
 pub fn on_line(app: &Rc<RefCell<App>>) {
     let f = app.borrow().core.features.get();
-    let mode = f["gamingMode"] == true;
+    // gated by the licence map: the saved switch stays, the strip simply never starts
+    let mode = f["gamingMode"] == true && nova_services::licence::allowed("gaming");
     let (exe, _) = nova_sys::win::foreground_info();
     let active = mode && is_game(&exe, nova_sys::win::is_fullscreen(), &games(app));
     ACTIVE.store(active, Ordering::Relaxed);

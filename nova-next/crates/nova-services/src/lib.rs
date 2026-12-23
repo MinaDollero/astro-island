@@ -13,6 +13,7 @@ pub mod system;
 pub mod tasks;
 pub mod downloads;
 pub mod lyrics;
+pub mod licence;
 pub mod fdlibm;
 pub mod shelf;
 pub mod screenshot;

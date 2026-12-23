@@ -508,6 +508,22 @@
       {
         "kind": "invoke",
         "channel": "gaming-games-pick"
+      },
+      {
+        "kind": "invoke",
+        "channel": "licence-get"
+      },
+      {
+        "kind": "invoke",
+        "channel": "licence-activate"
+      },
+      {
+        "kind": "invoke",
+        "channel": "licence-remove"
+      },
+      {
+        "kind": "event",
+        "channel": "licence"
       }
     ]
   },

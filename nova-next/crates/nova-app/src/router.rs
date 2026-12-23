@@ -265,6 +265,16 @@ fn prefs_channel(app: &Rc<RefCell<App>>, channel: &str, args: &[Value], id: Opti
             }
             json!(list)
         }
+        // Settings › General › Licence (licence.rs): the state, activating a key (the
+        // panel call runs on a worker thread and answers when it lands), removing it
+        "licence-get" => app.borrow().licence.snapshot(),
+        "licence-activate" => {
+            let licence = app.borrow().licence.clone();
+            let key = arg0.as_str().unwrap_or_default().to_string();
+            later(app, id, move || licence.activate(&key));
+            return Some(None);
+        }
+        "licence-remove" => app.borrow().licence.remove(),
         "plugin-install-file" => {
             let hwnd = app.borrow().prefs.as_ref().map(|p| p.hwnd);
             match crate::files::pick(hwnd, "Install a plugin", false, Some(("Astro Island plugin", "*.nvp"))) {
@@ -313,11 +323,15 @@ pub fn handle(app: &Rc<RefCell<App>>, msg: Msg, src: Src) {
         });
     }
     if src == Src::Prefs {
-        if let Some(Some(v)) = prefs_channel(app, &channel, &args, id) {
-            if let Some(id) = id {
-                answer(app, id, v);
+        match prefs_channel(app, &channel, &args, id) {
+            // Some(None): handled, the answer comes later from a worker thread
+            Some(v) => {
+                if let (Some(v), Some(id)) = (v, id) {
+                    answer(app, id, v);
+                }
+                return;
             }
-            return;
+            None => {}
         }
     }
     let arg0 = args.first().cloned().unwrap_or(Value::Null);
