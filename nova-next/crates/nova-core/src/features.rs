@@ -43,7 +43,7 @@ pub fn defaults() -> Map<String, Value> {
         // the thin line on load; the code stays until it's removed for good)
         ("addrIsland", json!(false)),
         ("browserLine", json!(true)),   // (1.8.7) a thin line over the browser's tabs (the default); off: stay in place
-        ("taskbarStrip", json!(false)), // (1.8.7) the Nova strip on the taskbar (display only)
+        ("taskbarStrip", json!(false)), // (1.8.7) the closed island (pill or thin line) also shows as a strip on the taskbar (display only); off until asked
         ("islandZoom", json!(100)),     // island size, percent (75-200): the page's zoom and the window scale together, so the page stays 640x320 CSS px
         // performance (the battery saver turns all three on while the battery is low)
         ("noBlur", json!(false)), // solid island, no screen capture at all
@@ -107,9 +107,11 @@ fn range(key: &str) -> Option<(f64, f64)> {
 }
 
 /// Settings that are one of a fixed list.
-pub const THEMES: &[&str] = &["original", "bakka", "outline", "midnight", "forest", "snow", "cat", "galaxy", "aurora", "ocean", "nody", "lava", "retro", "madar"];
-/// Themes without glass: no screen capture behind them.
-pub const SOLID_THEMES: &[&str] = &["bakka", "midnight", "forest", "cat", "galaxy", "aurora", "ocean", "nody", "lava", "retro", "madar"];
+pub const THEMES: &[&str] = &["original", "bakka", "outline", "midnight", "forest", "snow", "cat", "galaxy", "aurora", "ocean", "nody", "lava", "retro", "madar", "liquid", "liquid-live"];
+/// Themes without glass: no screen capture behind them. "liquid" is the blur-free Liquid Glass
+/// (a frosted look painted in CSS, so it also works with noBlur on); "liquid-live" is the real
+/// see-through one and is deliberately absent here, so the glass capture runs for it.
+pub const SOLID_THEMES: &[&str] = &["bakka", "midnight", "forest", "cat", "galaxy", "aurora", "ocean", "nody", "lava", "retro", "madar", "liquid"];
 
 /// Keeps only known keys with values of the right type (numbers rounded and clamped to their range).
 pub fn pick(obj: &Value, defaults: &Map<String, Value>) -> Map<String, Value> {
@@ -142,14 +144,13 @@ pub fn pick(obj: &Value, defaults: &Map<String, Value>) -> Map<String, Value> {
 /// (1.8.7) The companion's features: no longer in Settings, always on.
 pub const FIXED_ON: &[&str] = &["netToasts", "welcomeBack", "morningBrief", "wellbeing", "smartClipboard", "novaEyes", "novaFocus", "celebrate"];
 
-/// What 1.8.7 settles whatever was saved: the companion on, the taskbar strip off (coming soon), and
-/// Address bar (off Settings) as the thin line.
+/// What 1.8.7 settles whatever was saved: the companion on, and Address bar (off Settings) as
+/// the thin line. The taskbar strip is a plain Settings switch now (default off, above): a
+/// saved or patched true stands.
 fn settle(values: &mut Map<String, Value>) {
     for k in FIXED_ON {
         values.insert(k.to_string(), json!(true));
     }
-    // the taskbar strip: "Coming soon" in Settings, off until it ships
-    values.insert("taskbarStrip".into(), json!(false));
     if values.get("addrIsland") == Some(&json!(true)) {
         values.insert("addrIsland".into(), json!(false));
         values.insert("browserLine".into(), json!(true));
@@ -225,5 +226,27 @@ mod tests {
         }
         // not a number: dropped, so the default (or the saved value) stands
         assert!(pick(&json!({ "islandZoom": "150" }), &d).is_empty());
+    }
+
+    #[test]
+    fn taskbar_strip_is_off_by_default_but_settle_keeps_it_on() {
+        let mut values = defaults();
+        assert_eq!(values["taskbarStrip"], json!(false));
+        // turned on in Settings: neither load()'s nor set()'s settle forces it back off
+        values.insert("taskbarStrip".into(), json!(true));
+        settle(&mut values);
+        assert_eq!(values["taskbarStrip"], json!(true));
+    }
+
+    #[test]
+    fn liquid_glass_themes_are_kept_and_classified() {
+        let d = defaults();
+        for id in ["liquid", "liquid-live"] {
+            assert_eq!(pick(&json!({ "theme": id }), &d)["theme"], json!(id), "theme {id}");
+        }
+        // blur-free Liquid Glass skips the capture; the live one must not
+        assert!(SOLID_THEMES.contains(&"liquid"));
+        assert!(!SOLID_THEMES.contains(&"liquid-live"));
+        assert_eq!(THEMES.len(), 16);
     }
 }

@@ -92,25 +92,38 @@ body.searching h1 { font-size: 15px; margin-bottom: 10px; color: var(--text-2); 
 body.searching .page.empty, body.searching .group.empty, body.searching .miss, body.searching .actions, body.searching .how, body.searching .loc-results { display: none !important; }
 
 /* ---- cards & rows ---- */
+/* One row shape everywhere: icon tile, title (+ a PRO badge), a one-line description
+   under the title, and the control at the end. Flex direction follows dir, so in
+   Arabic the icon sits on the right and the control on the left. */
 .card { background: var(--panel); border-radius: 12px; box-shadow: inset 0 0 0 1px var(--stroke); overflow: hidden; }
 .row {
-  display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 48px; padding: 8px 14px;
+  display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 10px 14px;
   cursor: pointer; transition: background .15s;
 }
 div.row { cursor: default; }
 .row + .row { box-shadow: inset 0 1px 0 var(--stroke); }
 label.row:hover { background: rgba(255, 255, 255, .025); }
-.row > b, .txt b { font-size: 13.5px; font-weight: 550; }
-.txt { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.txt small, .row small.val { font-size: 12px; color: var(--text-3); }
-.row small.val { text-align: right; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-ico {
+  flex: none; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center;
+  background: rgba(111, 140, 255, .13); box-shadow: inset 0 0 0 1px rgba(111, 140, 255, .22); color: #a9b8ff;
+}
+.row-ico svg { width: 18px; height: 18px; }
+.txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.row-title { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.txt b { font-size: 13.5px; font-weight: 550; min-width: 0; }
+.pro-badge {
+  flex: none; font-style: normal; font-size: 9.5px; font-weight: 800; letter-spacing: .07em;
+  padding: 2px 6px; border-radius: 99px; color: #fff;
+  background: linear-gradient(110deg, var(--accent), var(--accent-2));
+}
+.txt small, .row small.val { font-size: 12px; line-height: 1.35; color: var(--text-3); }
+.row small.val { flex: none; text-align: end; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card.folders { margin-top: 10px; }
-.row.folder { min-height: 40px; }
-.row.folder .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--text-2); direction: rtl; text-align: left; }
+.row.folder .path { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--text-2); direction: rtl; text-align: left; }
 .row.folder .btn { height: 26px; padding: 0 10px; }
-.row.sub { padding-left: 34px; }
-.row.sub2 { padding-left: 54px; }
-.row.sub > b, .row.sub2 > b { font-weight: 450; color: var(--text-2); }
+.row.sub { padding-inline-start: 40px; }
+.row.sub2 { padding-inline-start: 60px; }
+.row.sub .txt b, .row.sub2 .txt b { font-weight: 500; color: var(--text-2); }
 .row.off, .how.off, .card.off { display: none; }
 .btns { display: flex; gap: 8px; flex: none; }
 
@@ -216,11 +229,11 @@ body.searching .chip.miss { display: none !important; }
 .row.app .btns { display: flex; gap: 8px; }
 .plug-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
 .plug + .plug { border-top: 1px solid rgba(255, 255, 255, .06); }
-.plug-ico { flex: none; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: rgba(48, 180, 140, .22); color: #6ee7b7; margin-right: 12px; }
+.plug-ico { flex: none; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: rgba(48, 180, 140, .22); color: #6ee7b7; }
 .plug-ico svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .plug .txt { flex: 1; min-width: 0; }
 .plug .txt small.meta { display: block; margin-top: 2px; }
-.badge.free { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 99px; font-size: 10.5px; font-style: normal; font-weight: 700; vertical-align: 1px; background: rgba(48, 209, 88, .18); color: #4ade80; }
+.badge.free { display: inline-block; padding: 1px 7px; border-radius: 99px; font-size: 10.5px; font-style: normal; font-weight: 700; vertical-align: 1px; background: rgba(48, 209, 88, .18); color: #4ade80; }
 .plug .btns { display: flex; align-items: center; gap: 8px; }
 .plug-bar-line { height: 4px; margin: -4px 16px 10px; border-radius: 2px; background: rgba(255, 255, 255, .1); overflow: hidden; }
 .plug-bar-line b { display: block; height: 100%; border-radius: 2px; background: #4ade80; transition: width .2s; }

@@ -110,6 +110,9 @@ pub struct Core {
     ghost_open: bool,
     dimmed: bool,
     clickable: bool,
+    /// Pinned open from the page (renderer.js state.pinned): expanded with the cursor away,
+    /// so `active` alone doesn't say the island is open.
+    pinned: bool,
     pub island_rect: Rect,
     /// The pill at rest (not opened, no notification): what "over a tab" is decided on, so the
     /// opened island covering a tab doesn't close itself.
@@ -137,7 +140,7 @@ impl Core {
         Core {
             win, send, store, features, prefs, zoom,
             anchor: None, last_layout: String::new(), omni: None, omni_key: String::new(), drag: None, drag_from: None,
-            user_hidden: false, fullscreen_hidden: false, tab_rects: Vec::new(), line: false, line_rect: Rect::default(), line_off_since: None, browser_rect: None, ghost: false, ghost_open: false, dimmed: false, clickable: false,
+            user_hidden: false, fullscreen_hidden: false, tab_rects: Vec::new(), line: false, line_rect: Rect::default(), line_off_since: None, browser_rect: None, ghost: false, ghost_open: false, dimmed: false, clickable: false, pinned: false,
             island_rect: Rect::default(), rest_rect: Rect::default(), pending_rest: None, inside: false, active: false, entered_at: Instant::now(), suppress_until_leave: false,
             near_sent: None, cursor_far: false,
         }
@@ -295,6 +298,21 @@ impl Core {
     /// The island is the thin line now (the glass isn't captured for it).
     pub fn is_line(&self) -> bool {
         self.line && !self.active
+    }
+
+    /// The island is closed: the pill at rest or the thin line, not opened by the cursor
+    /// resting on it (`active`), pinned open, being dragged, or holding something to click
+    /// (a toast with a button, a card, a scene: `clickable`). The taskbar strip shows only
+    /// then (taskbar.rs): while it's a line, the closed island shows on the taskbar.
+    pub fn is_closed(&self) -> bool {
+        !self.active && !self.clickable && !self.pinned && self.drag.is_none()
+    }
+
+    /// The island window shows now: not hidden by the user, and not hidden for a full-screen
+    /// app while Settings › Hide in full screen is on. The taskbar strip follows the same
+    /// rule, so that switch governs both.
+    pub fn shown(&self) -> bool {
+        !self.user_hidden && !(self.fullscreen_hidden && self.features.bool("hideFullscreen"))
     }
 
     /// Thin line: the island becomes a line while it sits over a tab of the browser in front.
@@ -479,7 +497,7 @@ impl Core {
     }
 
     pub fn update_visibility(&mut self) {
-        let show = !self.user_hidden && !(self.fullscreen_hidden && self.features.bool("hideFullscreen"));
+        let show = self.shown();
         if show && !self.win.visible() {
             self.win.show_inactive();
         }
@@ -568,6 +586,7 @@ impl Core {
     }
 
     pub fn set_pinned(&mut self, on: bool) {
+        self.pinned = on;
         if !on && self.ghost_open {
             self.ghost_open = false;
             self.update_ghost();

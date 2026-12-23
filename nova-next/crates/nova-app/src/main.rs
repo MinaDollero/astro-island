@@ -606,6 +606,11 @@ pub fn features_changed(a: &Rc<RefCell<App>>, before: &Value) {
     if now["autoUpdate"] != before["autoUpdate"] {
         s.updater.set_enabled(now["autoUpdate"] == true);
     }
+    // Settings › Show on the taskbar: off closes the strip at once (on shows on the next
+    // system line, taskbar::on_line, while the island is closed)
+    if now["taskbarStrip"] != before["taskbarStrip"] {
+        taskbar::set_enabled(now["taskbarStrip"] == true);
+    }
     // Settings › Island › Size: the page zooms and the window scales with it (core::set_zoom
     // relayouts around the anchor); the glass is captured again for the new shape
     let zoom = (now["islandZoom"] != before["islandZoom"]).then(|| core::zoom_from_percent(now["islandZoom"].as_f64().unwrap_or(100.0)));

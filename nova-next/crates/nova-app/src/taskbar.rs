@@ -1,6 +1,17 @@
-// (1.8.7) Settings › Show on the taskbar: what the Nova strip on the taskbar says, decided here;
-// the drawing is nova-render/src/taskbar.rs and the place nova-sys/src/taskbar.rs. Coming soon:
-// off in Settings for now (nova-core features.rs keeps taskbarStrip off).
+// (1.8.7) Settings › Show on the taskbar (taskbarStrip, off by default): what the Nova strip on
+// the taskbar says, decided here; the drawing is nova-render/src/taskbar.rs and the place
+// nova-sys/src/taskbar.rs.
+//
+// When it shows: while the island is closed — the pill at rest or the thin line over a
+// browser's tabs, the closed island also shows on the taskbar. Opened (hover, pinned, a card
+// or scene up, being dragged) the strip hides until it closes again; it also follows the
+// island's own visibility (Core::shown): hidden by the user, or a full-screen app in front
+// while Hide in full screen is on, hides the strip too — with that switch off the strip, like
+// the island, stays over full screen. No free taskbar slot (auto-hide, side taskbar, icons
+// covering it) hides it as well. Turning the switch off closes the strip at once
+// (set_enabled, from features_changed); on, it appears on the next system line (~500 ms, plus
+// the slot search's first pass). Nothing is created while it's off: the slot thread spawns on
+// the first line after it's turned on, the strip window on its first show.
 //
 // What shows, first that applies:
 //   1. an Agpeya hour has just come (its first 30 s)   "صلاة السادسة"
@@ -138,12 +149,35 @@ fn mood_now(s: &mut State, line: &Value) -> Mood {
     Mood::Normal
 }
 
+/// Settings › Show on the taskbar was just switched (main.rs features_changed): off closes
+/// the strip now, not on the next system line; on wakes the slot search (once it exists) and
+/// the strip itself shows on the next line if the island is closed. Creates nothing either way.
+pub fn set_enabled(on: bool) {
+    nova_sys::taskbar::WANTED.store(on, Ordering::Relaxed);
+    if !on {
+        ST.with(|st| {
+            let mut st = st.borrow_mut();
+            if st.as_ref().is_some_and(|s| s.shown) {
+                strip::close();
+                if let Some(s) = st.as_mut() {
+                    s.shown = false;
+                }
+            }
+        });
+    }
+}
+
 pub fn on_line(app: &Rc<RefCell<App>>, line: &Value) {
-    let (on, still, theme, hours_cache) = {
+    let (on, may_show, still, theme, hours_cache) = {
         let a = app.borrow();
         let f = &a.core.features;
         (
             f.bool("taskbarStrip"),
+            // closed (pill or thin line) and the island itself showing: user-hidden and
+            // full-screen-with-Hide-in-full-screen hide the strip with the island. The
+            // full-screen state is core's (set from this same line in drain_sys), so the
+            // strip and the island never disagree about it.
+            a.core.is_closed() && a.core.shown(),
             f.bool("noAnimations"),
             f.get()["theme"].as_str().unwrap_or("").to_string(),
             a.prayer.snapshot(),
@@ -163,8 +197,9 @@ pub fn on_line(app: &Rc<RefCell<App>>, line: &Value) {
         }
         let s = st.get_or_insert_with(|| State { slot: nova_sys::taskbar::spawn(), cpu: nova_sys::sysinfo::cpu_times(), perf: (0, 0), perf_at: Instant::now() - std::time::Duration::from_secs(10), pos: (String::new(), 0.0, Instant::now()), shown: false, coffee_until: None });
         let slot = *s.slot.lock().unwrap();
-        // no taskbar to sit on, or something full screen in front
-        let Some(slot) = slot.filter(|_| line["fs"] != true) else {
+        // the island opened (or hid), or there's no taskbar to sit on: hide, keeping the
+        // window and the slot search so it is back the moment the island closes again
+        let Some(slot) = slot.filter(|_| may_show) else {
             if s.shown {
                 strip::hide();
                 s.shown = false;
@@ -227,7 +262,9 @@ pub fn on_line(app: &Rc<RefCell<App>>, line: &Value) {
     });
 }
 
-/// A verse card from the page (views/card.js, the strip on): over the strip.
+/// A verse card from the page (views/card.js diverts it here while the strip is on and the
+/// island closed): over the strip. No strip showing (no taskbar slot just then) drops it —
+/// the page has already given it up — so say so in the log.
 pub fn card(v: &Value) {
     let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
     let c = strip::Card {
@@ -239,7 +276,9 @@ pub fn card(v: &Value) {
     if c.text.is_empty() {
         return;
     }
-    let _ = strip::card(&c);
+    if !strip::card(&c) {
+        nova_core::log::info("taskbar strip: verse card dropped, no strip showing");
+    }
 }
 
 #[cfg(test)]

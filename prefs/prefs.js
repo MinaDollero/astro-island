@@ -121,11 +121,17 @@ $('#verse-preview').addEventListener('click', () => api.previewVerse());
 // enabled one. The default list is the seven Agpeya hours. Saved as it changes; the
 // answer is the normalised list, so what is shown is what the island schedules from.
 let verseTimes = [];
+// every settings row has the same shape: an icon tile, title + description, then the control
+const rowIcon = (paths) => `<span class="row-ico" aria-hidden="true"><svg viewBox="0 0 24 24">${paths}</svg></span>`;
+const ICON_CLOCK = rowIcon('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>');
+const ICON_FOLDER = rowIcon('<path d="M3 7a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>');
+const ICON_SLIDERS = rowIcon('<path d="M5 7h9M18 7h1M5 17h3M12 17h7"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>');
 function showVerseTimes() {
   const box = $('#verse-times');
   box.replaceChildren(...verseTimes.map((row, i) => {
     const el = document.createElement('div');
     el.className = 'row verse-time';
+    el.innerHTML = `${ICON_CLOCK}<div class="txt"><span class="row-title"><b>Verse time</b></span><small>The island shows a verse at this time</small></div>`;
     const input = document.createElement('input');
     input.type = 'time';
     input.value = row.time;
@@ -158,7 +164,7 @@ function showVerseTimes() {
   if (!verseTimes.length) {
     const el = document.createElement('div');
     el.className = 'row';
-    el.innerHTML = '<div class="txt"><small>No times — add one below</small></div>';
+    el.innerHTML = `${ICON_CLOCK}<div class="txt"><small>No times — add one below</small></div>`;
     box.append(el);
   }
 }
@@ -284,8 +290,8 @@ api.calendar().then(showCalendar);
 // ---- download folders (browser downloads) ----
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 function showFolders(list) {
-  $('#dl-folders').innerHTML = (list || []).map((f) => `<div class="row folder"><small class="path" title="${esc(f.path)}">${esc(f.path)}</small>${f.fixed
-    ? '<small class="val">Windows Downloads</small>'
+  $('#dl-folders').innerHTML = (list || []).map((f) => `<div class="row folder">${ICON_FOLDER}<div class="txt"><span class="row-title"><b class="path" title="${esc(f.path)}">${esc(f.path)}</b></span><small>${f.fixed ? 'Windows Downloads' : 'Watched for browser downloads'}</small></div>${f.fixed
+    ? ''
     : `<button class="btn" data-folder="${esc(f.path)}" aria-label="Remove folder">✕</button>`}</div>`).join('');
 }
 $('#dl-folders').addEventListener('click', async (e) => {
@@ -398,9 +404,9 @@ function plugSettings(p) {
   return (p.settings || []).map((s) => {
     const v = p.values?.[s.key];
     if (s.type === 'bool') {
-      return `<label class="row sub"><div class="txt"><b>${esc(s.label)}</b>${s.hint ? `<small>${esc(s.hint)}</small>` : ''}</div><input type="checkbox" class="sw" data-pset="${esc(s.key)}" ${v ? 'checked' : ''}></label>`;
+      return `<label class="row sub">${ICON_SLIDERS}<div class="txt"><span class="row-title"><b>${esc(s.label)}</b></span>${s.hint ? `<small>${esc(s.hint)}</small>` : ''}</div><input type="checkbox" class="sw" data-pset="${esc(s.key)}" ${v ? 'checked' : ''}></label>`;
     }
-    return `<div class="row sub"><b>${esc(s.label)}</b><div class="stepper" data-prange="${esc(s.key)}" data-min="${s.min}" data-max="${s.max}" data-step="${s.step}"><button data-dir="-1" aria-label="Less">−</button><output>${v}%</output><button data-dir="1" aria-label="More">+</button></div></div>`;
+    return `<div class="row sub">${ICON_SLIDERS}<div class="txt"><span class="row-title"><b>${esc(s.label)}</b></span>${s.hint ? `<small>${esc(s.hint)}</small>` : ''}</div><div class="stepper" data-prange="${esc(s.key)}" data-min="${s.min}" data-max="${s.max}" data-step="${s.step}"><button data-dir="-1" aria-label="Less">−</button><output>${v}%</output><button data-dir="1" aria-label="More">+</button></div></div>`;
   }).join('');
 }
 
@@ -411,7 +417,7 @@ function showPlugins(data = plugData) {
   if (!rows.length) {
     const why = plugFilter === 'installed' ? 'No plugins installed yet'
       : data.error === 'offline' ? "Can't reach the plugin list. Check your connection." : data.error ? "Can't read the plugin list right now" : 'Loading…';
-    box.innerHTML = `<div class="row"><small class="val">${why}</small></div>`;
+    box.innerHTML = `<div class="row"><span class="row-ico" aria-hidden="true">${PLUG_ICON}</span><div class="txt"><small>${why}</small></div></div>`;
     return;
   }
   box.innerHTML = rows.map((p) => {
@@ -421,7 +427,7 @@ function showPlugins(data = plugData) {
       : !p.installed ? `<button class="btn accent" data-plug-install="${esc(p.id)}">Install</button>`
       : `${p.update ? `<button class="btn accent" data-plug-install="${esc(p.id)}">Update</button>` : ''}<input type="checkbox" class="sw" data-plug-enable="${esc(p.id)}" ${p.enabled ? 'checked' : ''} aria-label="On"><button class="btn danger" data-plug-remove="${esc(p.id)}">Remove</button>`;
     return `<div class="plug" data-plug="${esc(p.id)}">
-      <div class="row"><span class="plug-ico">${PLUG_ICON}</span><div class="txt"><b>${esc(p.name)} <i class="badge free">Free</i></b><small>${esc(p.description)}</small><small class="meta">${esc(meta)}</small></div><div class="btns">${action}</div></div>
+      <div class="row"><span class="plug-ico">${PLUG_ICON}</span><div class="txt"><span class="row-title"><b>${esc(p.name)}</b><i class="badge free">Free</i></span><small>${esc(p.description)}</small><small class="meta">${esc(meta)}</small></div><div class="btns">${action}</div></div>
       ${pct != null ? `<div class="plug-bar-line"><b data-pct="${Math.round(pct * 100)}"></b></div>` : ''}
       ${p.installed && p.enabled ? plugSettings(p) : ''}
     </div>`;

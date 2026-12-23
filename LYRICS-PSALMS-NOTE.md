@@ -218,3 +218,13 @@ tiles/PRO badges/saved footer.
 - Page: firewall-prompt line, honest states (unpaired/never-seen/
   connected/silent+last seen), bind failure shown explicitly.
 - LAN plaintext by fixed format; replay possible on network.
+
+## Update 2026-12-23 #16 (v20: settings row shape, Taskbar view, Liquid Glass)
+- All 63+ settings rows one shape: icon tile, title+optional PRO badge,
+  one-line description, control right; bindings preserved (157->158).
+  PRO badge only Taskbar view, visual only, no licence layer.
+- Taskbar view row (Island > Collapsed), exact description, default off,
+  settle force-off removed; strip only while island closed/line.
+- Liquid Glass + Liquid Glass Live themes (16 total). DWM acrylic rejected:
+  frosts whole window rect not morphing pill, slab over maximized browser,
+  no ghost/line dimming. Live uses shaped captured backdrop.

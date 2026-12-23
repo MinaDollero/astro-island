@@ -165,6 +165,39 @@ body[data-theme="madar"] .pr-next::after { box-shadow: 14px 14px 0 0 rgba(147, 2
 body[data-theme="madar"] .pr-bell.on { background: rgba(147, 228, 200, .14); color: #93e4c8; }
 body[data-theme="madar"] .pr-row.next { background: rgba(147, 228, 200, .12); box-shadow: inset 0 0 0 .5px rgba(147, 228, 200, .35); }
 
+/* Liquid Glass (themes.css): a bright specular top edge and a soft inner rim, like light
+   catching a thick glass edge. Still paint only - nothing moves, no extra capture. The live
+   variant is far clearer than Original, so its text carries a shadow to stay readable over a
+   bright window behind it; opened, the stronger tint (--th-tint-strong) does the rest. */
+body[data-theme="liquid"], body[data-theme="liquid-live"] {
+  --accent-rgb: 165, 216, 255;
+  --fill-1: rgba(255, 255, 255, .07); --fill-2: rgba(255, 255, 255, .11); --fill-3: rgba(255, 255, 255, .16);
+  --glass-stroke: rgba(255, 255, 255, .55);
+}
+/* the #island in these selectors is load-bearing: astro-brand.css loads after this file and
+   its #island .clip/.tint/.sheen outrank the plain theme rules in style.css */
+body[data-theme="liquid"] #island .clip { background: var(--th-bg); }
+body[data-theme="liquid"] #island .tint { background: transparent; }
+body[data-theme="liquid-live"] #island .clip { background: rgba(16, 20, 32, .45); }
+body[data-theme="liquid-live"] #island .tint { background: var(--th-tint); }
+body[data-theme="liquid-live"] #island.expanded .tint,
+body[data-theme="liquid-live"] #island.peek .tint { background: var(--th-tint-strong); }
+body[data-theme="liquid"] #island .sheen, body[data-theme="liquid-live"] #island .sheen {
+  background: linear-gradient(180deg, rgba(255, 255, 255, .3), rgba(255, 255, 255, .07) 42%, transparent 62%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .7),
+    inset 0 -1px 0 rgba(255, 255, 255, .18),
+    inset 0 0 0 1px rgba(255, 255, 255, .38);
+}
+body[data-theme="liquid-live"] .layer { text-shadow: 0 1px 8px rgba(0, 0, 0, .45), 0 0 2px rgba(0, 0, 0, .35); }
+/* Remove blur / battery saver, or a screen recorder, on the live theme: the painted Liquid
+   Glass look (--th-solid), not the near-black solid the other glass themes fall back to */
+body.no-blur[data-theme="liquid-live"] #island .clip,
+body.th-rec[data-theme="liquid-live"] #island .clip { background: var(--th-solid); }
+body.no-blur[data-theme="liquid-live"] #island .tint,
+body.no-blur[data-theme="liquid-live"] #island.expanded .tint,
+body.no-blur[data-theme="liquid-live"] #island.peek .tint { background: transparent; }
+
 /* (1.8.7) The thin line (Settings › In the browser › Thin line, and while typing in the address
    bar): 120 x 4, solid in the theme's text colour so it is seen over any tab strip */
 #island.addr-line:not(.vertical).idle, #island.addr-line:not(.vertical).compact,

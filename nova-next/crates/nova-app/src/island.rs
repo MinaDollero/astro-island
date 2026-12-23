@@ -139,7 +139,15 @@ impl Window {
         }
     }
 
-    /// setIgnoreMouseEvents: clicks fall through to the window below
+    /// setIgnoreMouseEvents: clicks fall through to the window below.
+    /// WS_EX_LAYERED is only the click-through switch here, toggled with WS_EX_TRANSPARENT:
+    /// no SetLayeredWindowAttributes/UpdateLayeredWindow is ever called, so the pill's
+    /// per-pixel alpha is the WebView2 composition over WS_EX_NOREDIRECTIONBITMAP, and the
+    /// style comes off again while the island is active. That is also why there is no DWM
+    /// acrylic / system backdrop for the Liquid Glass themes: both frost the whole 640x320
+    /// window rectangle (1280x640 at 200% zoom), not the pill inside it, and page opacity
+    /// (the ghost dim over a browser's tabs, the thin line) cannot dim them - a frosted slab
+    /// would sit over the tabs. The shaped blur is the captured backdrop instead (glass.rs).
     pub fn set_ignore_mouse(&self, on: bool) {
         if on {
             self.ex_style(WS_EX_TRANSPARENT | WS_EX_LAYERED, WINDOW_EX_STYLE(0));
