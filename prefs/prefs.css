@@ -284,3 +284,15 @@ body.searching .chip.miss { display: none !important; }
 .th-meta b { font-size: 13px; font-weight: 600; color: #fff; }
 .th-meta small { flex-basis: 100%; order: 3; font-size: 11.5px; color: var(--text-3); }
 .th-meta em { font-style: normal; font-size: 10.5px; font-weight: 700; padding: 1px 7px; border-radius: 99px; background: rgba(48, 209, 88, .16); color: #4ade80; }
+
+/* Gaming: transparency slider + live stats strip */
+.range-wrap { flex: none; display: flex; align-items: center; gap: 10px; }
+.range-wrap input[type="range"] { width: 150px; accent-color: var(--accent); }
+.range-wrap output { min-width: 38px; text-align: end; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.gaming-live {
+  display: flex; gap: 8px; padding: 12px 14px; border-radius: 12px;
+  background: var(--panel); box-shadow: inset 0 0 0 1px var(--stroke);
+}
+.gaming-live span { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; }
+.gaming-live small { font-size: 10.5px; letter-spacing: .04em; color: var(--text-3); white-space: nowrap; }
+.gaming-live b { font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums; }

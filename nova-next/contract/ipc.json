@@ -354,6 +354,10 @@
       {
         "kind": "send",
         "channel": "verse-source"
+      },
+      {
+        "kind": "event",
+        "channel": "gaming-quiet"
       }
     ]
   },
@@ -496,6 +500,14 @@
       {
         "kind": "invoke",
         "channel": "verse-schedule-set"
+      },
+      {
+        "kind": "invoke",
+        "channel": "gaming-stats"
+      },
+      {
+        "kind": "invoke",
+        "channel": "gaming-games-pick"
       }
     ]
   },

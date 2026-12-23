@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('nova', {
   features: () => ipcRenderer.invoke('island-features'),
   onSaver: on('saver'),
   onRecording: on('recording'),
+  onGamingQuiet: on('gaming-quiet'),
   setFeatures: (patch) => ipcRenderer.send('features-set', patch),
   openSettings: () => ipcRenderer.send('open-settings'),
   ready: () => ipcRenderer.send('island-ready'),

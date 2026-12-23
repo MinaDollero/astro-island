@@ -4,6 +4,7 @@ pub mod date_faces;
 pub mod desktop;
 pub mod faces;
 pub mod font;
+pub mod gaming;
 pub mod layout;
 pub mod paint;
 pub mod prayer_faces;

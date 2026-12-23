@@ -1235,6 +1235,8 @@ function applyFeatures(f) {
 bridge.onFeatures(applyFeatures);
 // a screen recorder is running (NVIDIA Instant Replay, OBS): a glass theme turns solid until it's gone
 bridge.onRecording((on) => document.body.classList.toggle('th-rec', !!on));
+// Gaming › Quiet play: a game is in front, so cards (verse, companion, phone) stay down
+bridge.onGamingQuiet?.((on) => { window.__gamingQuiet = !!on; });
 bridge.onSaver((s) => showToast('saver', s.on ? 'Battery saver is on' : 'Battery saver is off', s.pct >= 0 ? `${s.pct}%` : '', 0, 3500));
 bridge.onVisibility((v) => { state.visible = !!v; });
 bridge.features().then(applyFeatures);

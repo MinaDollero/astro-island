@@ -61,6 +61,9 @@
   let lastTick = Date.now();
 
   function show(item) {
+    // Gaming › Quiet play: alerts are silenced while a game is in front
+    // (a verse asked for by hand still shows: it carries actions)
+    if (window.__gamingQuiet && !item.actions?.length) return;
     // a new card replaces whatever was up, including the verse passage reader overlay
     const reader = document.getElementById('verse-reader');
     if (reader) reader.hidden = true;

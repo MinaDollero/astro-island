@@ -66,6 +66,13 @@ pub fn defaults() -> Map<String, Value> {
         // other apps' notifications on the island (1.8; they hold messages, so off until asked)
         ("appNotify", json!(false)),
         ("phoneLink", json!(false)), // phone notifications over the LAN (phonelink.rs, port 47823): off until asked, it opens a port
+        // Gaming page: a top-centre click-through stats strip while a game is in front
+        ("gamingMode", json!(false)), // start automatically when a game comes to the foreground
+        ("gamingStripSize", json!("balanced")), // slim | balanced | wide: what the strip shows
+        ("gamingTransparency", json!(5)), // percent: the strip background only, text stays readable
+        ("gamingLowOverhead", json!(true)), // refresh the strip every two seconds instead of every second
+        ("gamingCpuTemp", json!(true)), // CPU temperature from Libre Hardware Monitor (balanced/wide, every 5 s)
+        ("gamingQuietPlay", json!(true)), // silence alerts while a game is in front
         // Apps tab: apps with a window open come first (1.8)
         ("appsRunningFirst", json!(true)),
         // companion
@@ -102,6 +109,7 @@ fn range(key: &str) -> Option<(f64, f64)> {
         "shotShelfMinutes" => (5.0, 1440.0),
         "batterySaverAt" => (10.0, 100.0),
         "islandZoom" => (75.0, 200.0),
+        "gamingTransparency" => (0.0, 80.0),
         _ => return None,
     })
 }
@@ -124,6 +132,10 @@ pub fn pick(obj: &Value, defaults: &Map<String, Value>) -> Map<String, Value> {
         }
         if k == "theme" {
             if v.as_str().is_some_and(|s| THEMES.contains(&s)) {
+                out.insert(k.clone(), v.clone());
+            }
+        } else if k == "gamingStripSize" {
+            if v.as_str().is_some_and(|s| matches!(s, "slim" | "balanced" | "wide")) {
                 out.insert(k.clone(), v.clone());
             }
         } else if k == "prefsLang" {

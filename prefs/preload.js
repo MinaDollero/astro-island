@@ -37,4 +37,6 @@ contextBridge.exposeInMainWorld('prefs', {
   enablePlugin: (id, on) => ipcRenderer.send('plugin-enable', id, on),
   pluginSet: (id, key, value) => ipcRenderer.send('plugin-setting', id, key, value),
   onShowPage: on('show-page'),
+  gamingStats: () => ipcRenderer.invoke('gaming-stats'),
+  gamingGamesPick: () => ipcRenderer.invoke('gaming-games-pick'),
 });

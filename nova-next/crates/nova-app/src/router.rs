@@ -250,6 +250,21 @@ fn prefs_channel(app: &Rc<RefCell<App>>, channel: &str, args: &[Value], id: Opti
                 None => app.borrow().downloads.folder_list(),
             }
         }
+        // Settings › Gaming: the live stats strip's numbers, and Additional games
+        "gaming-stats" => crate::gaming::snapshot(app),
+        "gaming-games-pick" => {
+            let hwnd = app.borrow().prefs.as_ref().map(|p| p.hwnd);
+            let picked = crate::files::pick_multi(hwnd, "Choose game executables", ("Programs", "*.exe"));
+            let mut list = crate::gaming::games(app);
+            for path in &picked {
+                let name = path.rsplit('\\').next().unwrap_or(path);
+                list = crate::gaming::toggle_game(list, name);
+            }
+            if !picked.is_empty() {
+                crate::gaming::save_games(app, &list);
+            }
+            json!(list)
+        }
         "plugin-install-file" => {
             let hwnd = app.borrow().prefs.as_ref().map(|p| p.hwnd);
             match crate::files::pick(hwnd, "Install a plugin", false, Some(("Astro Island plugin", "*.nvp"))) {

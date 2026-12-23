@@ -6,6 +6,7 @@ use windows::{
     Win32::{
         Foundation::{CloseHandle, HANDLE, HWND, RECT},
         Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST},
+        UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
         System::{
             DataExchange::{CloseClipboard, GetClipboardData, GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW},
             Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS},
@@ -123,6 +124,25 @@ pub fn may_hide_island(class: &str, process: &str) -> bool {
     }
     let p = process.to_ascii_lowercase();
     !matches!(p.as_str(), "snippingtool" | "screenclippinghost" | "screensketch")
+}
+
+/// The foreground window's monitor: (left, top, right, bottom) physical pixels and its DPI.
+pub fn foreground_monitor() -> Option<((i32, i32, i32, i32), u32)> {
+    let h = foreground();
+    if h.is_invalid() {
+        return None;
+    }
+    unsafe {
+        let mon = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(mon, &mut mi).as_bool() {
+            return None;
+        }
+        let (mut dx, mut dy) = (96u32, 96u32);
+        let _ = GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
+        let m = mi.rcMonitor;
+        Some(((m.left, m.top, m.right, m.bottom), dx.max(96)))
+    }
 }
 
 /// The keyboard layout (LANGID) of the window in front's thread.

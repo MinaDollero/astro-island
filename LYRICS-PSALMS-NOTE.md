@@ -228,3 +228,12 @@ tiles/PRO badges/saved footer.
 - Liquid Glass + Liquid Glass Live themes (16 total). DWM acrylic rejected:
   frosts whole window rect not morphing pill, slab over maximized browser,
   no ghost/line dimming. Live uses shaped captured backdrop.
+
+## Update 2026-12-23 #17 (v21: Gaming page)
+- Rows/defaults as specified, no Makkah row, PRO visual only (Gaming mode,
+  Strip size, CPU temperature). Detection: additional-games exe or true
+  fullscreen non-browser; windowed unlisted not detected. Strip top-centre
+  click-through, Ctrl+Alt+G hide/bring back, transparency strip bg only.
+- LHM WMI temp: offline dash + plain status (not installed vs not running),
+  never derived. FPS dash always (ETW needs admin, not implemented, no
+  fake). GPU PDH, latency TCP connect 1.1.1.1:443 labelled.

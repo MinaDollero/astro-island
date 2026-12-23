@@ -88,3 +88,45 @@ pub fn pick(
         s
     }
 }
+
+/// The Open dialog, several files of the given kind (Settings › Gaming › Additional games).
+pub fn pick_multi(owner: Option<HWND>, title: &str, filter: (&str, &str)) -> Vec<String> {
+    use windows::Win32::{
+        System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER},
+        UI::Shell::{
+            Common::COMDLG_FILTERSPEC, FileOpenDialog, IFileOpenDialog, FOS_ALLOWMULTISELECT,
+            FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, SIGDN_FILESYSPATH,
+        },
+    };
+    unsafe {
+        let Ok(d) = CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) else {
+            return Vec::new();
+        };
+        let _ = d.SetTitle(&HSTRING::from(title));
+        if let Ok(opts) = d.GetOptions() {
+            let _ = d.SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_ALLOWMULTISELECT);
+        }
+        let (name, spec) = (HSTRING::from(filter.0), HSTRING::from(filter.1));
+        let f = [COMDLG_FILTERSPEC {
+            pszName: windows::core::PCWSTR(name.as_ptr()),
+            pszSpec: windows::core::PCWSTR(spec.as_ptr()),
+        }];
+        let _ = d.SetFileTypes(&f);
+        if d.Show(owner).is_err() {
+            return Vec::new();
+        }
+        let Ok(items) = d.GetResults() else { return Vec::new() };
+        let mut out = Vec::new();
+        for i in 0..items.GetCount().unwrap_or(0) {
+            if let Ok(item) = items.GetItemAt(i) {
+                if let Ok(p) = item.GetDisplayName(SIGDN_FILESYSPATH) {
+                    if let Ok(s) = p.to_string() {
+                        out.push(s);
+                    }
+                    windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as _));
+                }
+            }
+        }
+        out
+    }
+}

@@ -66,6 +66,7 @@ function showFeatures(f) {
     ? 'Moves into the address bar, from its default place at the top'
     : 'Stays where it is; clicks go to the tabs below';
   showSteppers();
+  showGaming(f);
 }
 $$('[data-browser]').forEach((b) => b.addEventListener('click', () => {
   api.setFeatures({ addrIsland: b.dataset.browser === 'addr' });
@@ -507,3 +508,53 @@ api.onFeatures(showFeatures);
 api.onGeneral(showGeneral);
 api.features().then(showFeatures);
 api.general().then(showGeneral);
+
+// ---- Gaming page ----
+function showGaming(f) {
+  $$('[data-gaming-size]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.gamingSize === (f.gamingStripSize || 'balanced'))));
+  const slider = $('#gaming-transparency');
+  if (slider && document.activeElement !== slider) {
+    slider.value = f.gamingTransparency ?? 5;
+    $('#gaming-transparency-val').textContent = `${slider.value}%`;
+  }
+}
+$$('[data-gaming-size]').forEach((b) => b.addEventListener('click', () => {
+  api.setFeatures({ gamingStripSize: b.dataset.gamingSize });
+  saved();
+}));
+$('#gaming-transparency')?.addEventListener('input', (e) => {
+  $('#gaming-transparency-val').textContent = `${e.target.value}%`;
+});
+$('#gaming-transparency')?.addEventListener('change', (e) => {
+  api.setFeatures({ gamingTransparency: Number(e.target.value) });
+  saved();
+});
+function showGamingGames(list) {
+  const games = Array.isArray(list) ? list : [];
+  $('#gaming-games-title').textContent = `Additional games (${games.length})`;
+  $('#gaming-games-list').textContent = games.map((g) => `${g}.exe`).join(', ');
+}
+$('#gaming-games-pick')?.addEventListener('click', async () => {
+  const list = await api.gamingGamesPick().catch(() => null);
+  if (Array.isArray(list)) { showGamingGames(list); saved(); }
+});
+const TEMP_STATE = {
+  'not-installed': 'Libre Hardware Monitor is not installed. Install it, run it, and turn on its WMI provider option.',
+  offline: 'Libre Hardware Monitor is not running. Run it and turn on its WMI provider option.',
+  ok: '',
+};
+async function pollGaming() {
+  if (!$('#gaming').classList.contains('on') && !document.body.classList.contains('searching')) return;
+  const s = await api.gamingStats().catch(() => null);
+  if (!s) return;
+  const pct = (v) => (v == null ? '–' : `${v}%`);
+  $('#gl-fps').textContent = '–'; // no ETW session without administrator rights
+  $('#gl-cpu').textContent = pct(s.cpu);
+  $('#gl-gpu').textContent = pct(s.gpu);
+  $('#gl-ram').textContent = pct(s.ram);
+  $('#gl-lat').textContent = s.latency == null ? '–' : `${s.latency} ms`;
+  $('#gaming-temp-state').textContent = s.tempOn ? (TEMP_STATE[s.tempState] ?? '') : '';
+  showGamingGames(s.games);
+}
+setInterval(pollGaming, 1000);
+pollGaming();

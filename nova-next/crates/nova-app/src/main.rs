@@ -12,6 +12,7 @@
 mod bus;
 mod core;
 mod files;
+mod gaming;
 mod glass;
 mod idle_test;
 mod island;
@@ -64,6 +65,7 @@ const TIMER_CAPTURE: usize = 3;
 const TIMER_LAYOUT: usize = 4; // coalesced relayout after size/pos/display changes
 const WM_WTSSESSION_CHANGE: u32 = 0x02B1;
 const HOTKEY_TOGGLE: i32 = 1;
+const HOTKEY_GAMING: i32 = 2; // Ctrl+Alt+G: hide/show the Gaming strip
 
 /// (1.8.7) WM_SHOW_ISLAND's answer from a copy that's fine (its page alive).
 const SHOWN_OK: usize = 0x4e4f5641; // "NOVA"
@@ -450,6 +452,7 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                     a.borrow_mut().core.toggle();
                 }
             }
+            WM_HOTKEY if w.0 as i32 == HOTKEY_GAMING => gaming::toggle_hidden(),
             bus::WM_BUS => {
                 if let Some(a) = app() {
                     drain_bus(&a);
@@ -553,6 +556,10 @@ fn drain_bus(a: &Rc<RefCell<App>>) {
                 }
                 // another app's notification: the island's own toast shows it ("App · title: text")
                 if ch == "app-notify" {
+                    // Gaming › Quiet play: no alert toasts while a game is in front
+                    if gaming::QUIET.load(std::sync::atomic::Ordering::Relaxed) {
+                        continue;
+                    }
                     if let Some(p) = a.borrow().page.clone() {
                         p.run(&format!("{APP_NOTIFY_JS}({v})"));
                     }
@@ -608,6 +615,9 @@ pub fn features_changed(a: &Rc<RefCell<App>>, before: &Value) {
     }
     // Settings › Show on the taskbar: off closes the strip at once (on shows on the next
     // system line, taskbar::on_line, while the island is closed)
+    if now["gamingMode"] != before["gamingMode"] && now["gamingMode"] != true {
+        gaming::set_enabled(a, false);
+    }
     if now["taskbarStrip"] != before["taskbarStrip"] {
         taskbar::set_enabled(now["taskbarStrip"] == true);
     }
@@ -728,6 +738,7 @@ fn drain_sys(a: &Rc<RefCell<App>>) {
         }
         // (1.8.7) the Nova strip on the taskbar, when it's on
         taskbar::on_line(a, &data);
+        gaming::on_line(a);
         let page = a.borrow().page.clone();
         if let Some(p) = page {
             p.event("media", data);
@@ -997,6 +1008,9 @@ fn run() -> Result<(), String> {
             unsafe {
                 if RegisterHotKey(Some(hwnd), HOTKEY_TOGGLE, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'I' as u32).is_err() {
                     nova_core::log::warn("Ctrl+Alt+I is taken by another app");
+                }
+                if RegisterHotKey(Some(hwnd), HOTKEY_GAMING, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'G' as u32).is_err() {
+                    nova_core::log::warn("Ctrl+Alt+G is taken by another app");
                 }
             }
             schedule_cursor(hwnd, 40);

@@ -11,6 +11,7 @@ pub mod appwin;
 pub mod audio;
 pub mod clip;
 pub mod brightness;
+pub mod gaming_stats;
 pub mod icons;
 pub mod json;
 pub mod media;
