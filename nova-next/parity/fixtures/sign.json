@@ -1,0 +1,156 @@
+{
+ "canonical": [
+  {
+   "value": "{\"id\":\"qr-nova-launch\",\"type\":\"news\",\"title\":\"New from Nova: QR Nova\",\"body\":\"Beautiful QR codes in seconds. Free and open source. Click to download.\",\"link\":\"https://github.com/NOVA-TECH-KIT/qr-nova/releases/latest\"}",
+   "canonical": "{\"body\":\"Beautiful QR codes in seconds. Free and open source. Click to download.\",\"id\":\"qr-nova-launch\",\"link\":\"https://github.com/NOVA-TECH-KIT/qr-nova/releases/latest\",\"title\":\"New from Nova: QR Nova\",\"type\":\"news\"}"
+  },
+  {
+   "value": "{\"2\":0,\"10\":2.5,\"b\":1,\"a\":[1,{\"d\":2,\"c\":null}],\"é\":\"x\",\"Z\":true,\"\":\"\",\"a b\":1e+21}",
+   "canonical": "{\"\":\"\",\"10\":2.5,\"2\":0,\"Z\":true,\"a\":[1,{\"c\":null,\"d\":2}],\"a b\":1e+21,\"b\":1,\"é\":\"x\"}"
+  },
+  {
+   "value": "{\"😀\":1,\"ﬀ\":2,\"z\":3,\"Ω\":4}",
+   "canonical": "{\"z\":3,\"Ω\":4,\"😀\":1,\"ﬀ\":2}"
+  },
+  {
+   "value": "[\"مواقيت\",\"quote \\\" \\\\ /\",\"line\\nbreak\",1.5e-7,0.30000000000000004]",
+   "canonical": "[\"مواقيت\",\"quote \\\" \\\\ /\",\"line\\nbreak\",1.5e-7,0.30000000000000004]"
+  },
+  {
+   "value": "{\"nested\":{\"deep\":{\"deeper\":[[],{}]}}}",
+   "canonical": "{\"nested\":{\"deep\":{\"deeper\":[[],{}]}}}"
+  },
+  {
+   "value": "{\"id\":\"tasks\",\"name\":\"Tasks\",\"kind\":\"tasks\",\"version\":\"1.0.0\",\"description\":\"A to-do list on the island: due times, reminders and priority tags\",\"settings\":[]}",
+   "canonical": "{\"description\":\"A to-do list on the island: due times, reminders and priority tags\",\"id\":\"tasks\",\"kind\":\"tasks\",\"name\":\"Tasks\",\"settings\":[],\"version\":\"1.0.0\"}"
+  }
+ ],
+ "verify": [
+  {
+   "what": "news qr-nova-launch",
+   "body": {
+    "id": "qr-nova-launch",
+    "type": "news",
+    "title": "New from Nova: QR Nova",
+    "body": "Beautiful QR codes in seconds. Free and open source. Click to download.",
+    "link": "https://github.com/NOVA-TECH-KIT/qr-nova/releases/latest"
+   },
+   "sig": "UssCDvPMYTO1wAENYCkrJ2sz+BRzO39cBH3RSKu9ez6G0PuDWt/vfb3tNWSAkmLh3ylj/j6CARhHSFwwuJk7AQ==",
+   "ok": true
+  },
+  {
+   "what": "news qr-nova-launch spaced sig",
+   "body": {
+    "id": "qr-nova-launch",
+    "type": "news",
+    "title": "New from Nova: QR Nova",
+    "body": "Beautiful QR codes in seconds. Free and open source. Click to download.",
+    "link": "https://github.com/NOVA-TECH-KIT/qr-nova/releases/latest"
+   },
+   "sig": "UssCDvPM YTO1wAEN YCkrJ2sz +BRzO39c BH3RSKu9 ez6G0PuD Wt/vfb3t NWSAkmLh 3ylj/j6C ARhHSFww uJk7AQ== ",
+   "ok": true
+  },
+  {
+   "what": "news qr-nova-launch url-safe sig",
+   "body": {
+    "id": "qr-nova-launch",
+    "type": "news",
+    "title": "New from Nova: QR Nova",
+    "body": "Beautiful QR codes in seconds. Free and open source. Click to download.",
+    "link": "https://github.com/NOVA-TECH-KIT/qr-nova/releases/latest"
+   },
+   "sig": "UssCDvPMYTO1wAENYCkrJ2sz-BRzO39cBH3RSKu9ez6G0PuDWt_vfb3tNWSAkmLh3ylj_j6CARhHSFwwuJk7AQ==",
+   "ok": true
+  },
+  {
+   "what": "news qr-nova-launch no padding",
+   "body": {
+    "id": "qr-nova-launch",
+    "type": "news",
+    "title": "New from Nova: QR Nova",
+    "body": "Beautiful QR codes in seconds. Free and open source. Click to download.",
+    "link": "https://github.com/NOVA-TECH-KIT/qr-nova/releases/latest"
+   },
+   "sig": "UssCDvPMYTO1wAENYCkrJ2sz+BRzO39cBH3RSKu9ez6G0PuDWt/vfb3tNWSAkmLh3ylj/j6CARhHSFwwuJk7AQ",
+   "ok": true
+  },
+  {
+   "what": "news qr-nova-launch tampered",
+   "body": {
+    "id": "qr-nova-launch!",
+    "type": "news",
+    "title": "New from Nova: QR Nova",
+    "body": "Beautiful QR codes in seconds. Free and open source. Click to download.",
+    "link": "https://github.com/NOVA-TECH-KIT/qr-nova/releases/latest"
+   },
+   "sig": "UssCDvPMYTO1wAENYCkrJ2sz+BRzO39cBH3RSKu9ez6G0PuDWt/vfb3tNWSAkmLh3ylj/j6CARhHSFwwuJk7AQ==",
+   "ok": false
+  },
+  {
+   "what": "news qr-nova-launch bad sig",
+   "body": {
+    "id": "qr-nova-launch",
+    "type": "news",
+    "title": "New from Nova: QR Nova",
+    "body": "Beautiful QR codes in seconds. Free and open source. Click to download.",
+    "link": "https://github.com/NOVA-TECH-KIT/qr-nova/releases/latest"
+   },
+   "sig": "AssCDvPMYTO1wAENYCkrJ2sz+BRzO39cBH3RSKu9ez6G0PuDWt/vfb3tNWSAkmLh3ylj/j6CARhHSFwwuJk7AQ==",
+   "ok": false
+  },
+  {
+   "what": "news qr-nova-launch short sig",
+   "body": {
+    "id": "qr-nova-launch",
+    "type": "news",
+    "title": "New from Nova: QR Nova",
+    "body": "Beautiful QR codes in seconds. Free and open source. Click to download.",
+    "link": "https://github.com/NOVA-TECH-KIT/qr-nova/releases/latest"
+   },
+   "sig": "UssCDvPMYTO1wAENYCkrJ2sz+BRzO39cBH3RSKu9",
+   "ok": false
+  },
+  {
+   "what": "plugins-catalog.json tampered",
+   "body": {
+    "plugins": "changed"
+   },
+   "sig": "ePy7X6DYIuKuSI/1ZgRLVQ9iFhniTYw6fmyHCiwia52VU6DRiO2jyDQbiAOO18MGWw8c57bh1Tk0ZOcIXYWwDA==",
+   "ok": false
+  },
+  {
+   "what": "nova-island-plugins/plugins.json tampered",
+   "body": {
+    "plugins": "changed"
+   },
+   "sig": "ePy7X6DYIuKuSI/1ZgRLVQ9iFhniTYw6fmyHCiwia52VU6DRiO2jyDQbiAOO18MGWw8c57bh1Tk0ZOcIXYWwDA==",
+   "ok": false
+  },
+  {
+   "what": "tasks.nvp",
+   "body": {
+    "id": "tasks",
+    "name": "Tasks",
+    "kind": "tasks",
+    "version": "1.0.0",
+    "description": "A to-do list on the island: due times, reminders and priority tags",
+    "settings": []
+   },
+   "sig": "BX3KVlbTn/DFCJ66QUf1MiizUE6W3oCdGpseQk1GE7KuP3KZfHGuGYOKh2Ib59vuoyCPWmLQht/Fwi3p/kViCw==",
+   "ok": true
+  },
+  {
+   "what": "tasks.nvp tampered",
+   "body": {
+    "id": "tasks",
+    "name": "Tasks!",
+    "kind": "tasks",
+    "version": "1.0.0",
+    "description": "A to-do list on the island: due times, reminders and priority tags",
+    "settings": []
+   },
+   "sig": "BX3KVlbTn/DFCJ66QUf1MiizUE6W3oCdGpseQk1GE7KuP3KZfHGuGYOKh2Ib59vuoyCPWmLQht/Fwi3p/kViCw==",
+   "ok": false
+  }
+ ]
+}

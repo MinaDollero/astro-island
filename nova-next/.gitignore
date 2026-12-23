@@ -1,0 +1,9 @@
+# Cargo's build output (or set CARGO_TARGET_DIR to build elsewhere)
+target/
+# old experiments
+spikes/
+# internal: the design-file sync and working plans
+tools/figma/
+docs/
+# measurement runs
+parity/measure/results/

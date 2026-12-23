@@ -1,0 +1,304 @@
+// Synced lyrics for the playing track (nova-services lyrics.rs behind bridge.lyrics), shown
+// two ways from one shared state: a compact three-line strip inside the media view, under the
+// transport controls, which follows the playing track whenever the media tab is expanded, and
+// the fuller الكلمات overlay panel over the view (button in .m-head) for a larger read. Both
+// show the same fixed three-line window - the line before, the current line emphasised in the
+// centre, the line after, outer two dimmed. It is a layout, not a scroll position: three
+// slots, the middle one is always the current line, and the window moves as the track plays
+// (browser sessions too, via renderer.js mediaPos, the same interpolated position as the seek
+// bar). Arabic/English switch (one in the strip, one in the overlay, kept in sync): the
+// song's own language by default, the other side only when a published translation was found -
+// never a machine translation; no translation says so plainly. Attribution lives in the
+// overlay only, so the strip stays clean. The strip's height is reserved in every state
+// (loading / not-found / instrumental / no-track are one compact line in the same box), so
+// nothing in the media view jumps as lyrics arrive. Clicking a timed slot seeks there.
+//
+// Fetching follows the track whether or not the overlay is open - the strip is always on show
+// in the expanded media tab, so the lyrics are fetched on load and on every track change
+// (never with no track; the backend caches, so a repeat track is cheap). One fetch per track:
+// a sequence guard drops stale answers, and a fetch that did not know the duration is retried
+// once when it becomes known. A single 250 ms timer runs always: follow() is a key compare
+// and tick() a scan of the line times, and slots are only re-rendered when the current line
+// changes, so the idle cost is negligible next to the island's own frame loop.
+
+// Pure window logic, kept separate so it can be unit-tested under node.
+const LyricsWindow = (() => {
+  // Index of the current line at `pos`: the last line whose time has come,
+  // -1 before the first line. Lines without a time never become current
+  // by position alone (they keep the previous index).
+  function currentAt(lines, pos) {
+    let i = -1;
+    for (let j = 0; j < lines.length; j++) {
+      const t = lines[j]?.t;
+      if (typeof t === 'number' && Number.isFinite(t) && t <= pos) i = j;
+    }
+    return i;
+  }
+  // The three slots for current index i: [prev, current, next] indices,
+  // -1 for an empty slot (before the first line current is empty and the
+  // first line sits in next; after the last, next is empty).
+  function slots(i, n) {
+    if (n <= 0) return [-1, -1, -1];
+    if (i < 0) return [-1, -1, 0];
+    return [i - 1 >= 0 ? i - 1 : -1, i, i + 1 < n ? i + 1 : -1];
+  }
+  return { currentAt, slots };
+})();
+if (typeof module !== 'undefined' && module.exports) module.exports = LyricsWindow;
+
+(() => {
+  if (typeof document === 'undefined') return; // node unit tests load only the pure part
+  const view = $('#v-media');
+  const head = view?.querySelector('.m-head');
+  const body = view?.querySelector('.m-body');
+  if (!view || !head || !body || !bridge.lyrics) return;
+
+  const MSG = {
+    loading: 'جارٍ البحث عن الكلمات…',
+    'not-found': 'لم يتم العثور على كلمات لهذا المقطع.',
+    instrumental: 'مقطع موسيقي بدون كلمات.',
+    'no-track': 'لا يوجد مقطع يعمل الآن.',
+    'no-translation': 'لا توجد ترجمة متاحة لهذا المقطع.',
+  };
+  const arabic = (s) => /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/.test(s || '');
+  const langSwitch = `
+      <span class="ly-lang" role="group" aria-label="Lyrics language">
+        <button type="button" data-lang="ar">عربي</button><button type="button" data-lang="en">EN</button>
+      </span>`;
+  const windowHtml = `
+    <div class="ly-window">
+      <div class="ly-slot ly-prev"></div>
+      <div class="ly-slot ly-cur"></div>
+      <div class="ly-slot ly-next"></div>
+    </div>
+    <div class="ly-msg" dir="rtl" lang="ar" hidden></div>`;
+
+  const btn = document.createElement('button');
+  btn.id = 'lyrics-btn';
+  btn.className = 'pill small lyrics-btn';
+  btn.type = 'button';
+  btn.title = 'كلمات الأغنية';
+  btn.setAttribute('aria-label', 'Song lyrics');
+  btn.textContent = 'الكلمات';
+  head.append(btn);
+
+  // The strip: last child of .m-body, under .controls. With no track the media row is hidden
+  // (#v-media.none .media) and the empty state shows instead, so follow() moves the strip to
+  // be a direct child of the view then - same reserved height, under the empty state, still
+  // showing its one-line message rather than vanishing and leaving a gap.
+  const strip = document.createElement('div');
+  strip.id = 'lyrics-strip';
+  strip.className = 'ly-strip';
+  strip.innerHTML = `
+    <div class="ly-strip-head">
+      <span class="ly-strip-label" lang="ar">الكلمات</span>${langSwitch}
+    </div>${windowHtml}`;
+  body.append(strip);
+
+  const panel = document.createElement('div');
+  panel.id = 'lyrics-panel';
+  panel.hidden = true;
+  panel.innerHTML = `
+    <div class="ly-head">
+      <span class="ly-title" dir="auto"></span>${langSwitch}
+      <button class="mini-btn ly-close" type="button" aria-label="Close lyrics">${ICON_X}</button>
+    </div>${windowHtml}
+    <a class="ly-src" href="#" dir="auto" hidden></a>`;
+  view.append(panel);
+
+  // The two renderers over the shared state below; every state change paints both.
+  const surfaces = [strip, panel].map((root) => ({
+    root,
+    windowEl: root.querySelector('.ly-window'),
+    slotEls: [...root.querySelectorAll('.ly-slot')],
+    msgEl: root.querySelector('.ly-msg'),
+  }));
+  const srcEl = panel.querySelector('.ly-src');
+  const titleEl = panel.querySelector('.ly-title');
+  const langBtns = [...view.querySelectorAll('.ly-lang button')]; // strip + overlay switches
+
+  let open = false; // overlay only; the strip and the fetching do not depend on it
+  let seq = 0; // fetch sequence: only the latest answer is shown
+  let key = null; // title|artist held (or being fetched)
+  let keyDur = 0; // duration that fetch knew (0 = unknown: retry once it is known)
+  let retried = false;
+  let status = 'no-track'; // last message kind, or 'ok' while lines are on show
+  let result = null; // last ok payload (original + optional translation)
+  let viewLang = 'ar'; // language on show; default is the song's own
+  let lines = []; // active variant lines [{t, text}]
+  let current = -2; // current index in `lines` (-1 = before the first)
+
+  const track = () => {
+    const m = state.media || {};
+    return m.has && m.title ? { title: m.title, artist: m.artist || '', dur: m.dur || 0 } : null;
+  };
+
+  // The variant for a language: the original when it is the song's language,
+  // the published translation when it matches, else null (none available).
+  function variantFor(lang) {
+    if (!result) return null;
+    if (lang === result.lang) {
+      return { lines: result.lines, attribution: result.attribution, url: result.url, kind: 'original' };
+    }
+    const t = result.translation;
+    if (t && t.lang === lang) return t;
+    return null;
+  }
+
+  // Both switches always agree: same selected side, same dimming of a side with nothing
+  // behind it. The dimmed side stays selectable so "no translation" is said plainly in the
+  // view, not hidden behind a dead button.
+  function syncLangBtns() {
+    langBtns.forEach((b) => {
+      b.classList.toggle('on', b.dataset.lang === viewLang);
+      b.classList.toggle('none', !variantFor(b.dataset.lang));
+    });
+  }
+
+  function showMsg(kind) {
+    status = MSG[kind] ? kind : 'not-found';
+    lines = [];
+    current = -2;
+    for (const s of surfaces) {
+      s.windowEl.hidden = true;
+      s.msgEl.textContent = MSG[status];
+      s.msgEl.hidden = false;
+    }
+    srcEl.hidden = true;
+    syncLangBtns();
+  }
+
+  function setLang(lang) {
+    viewLang = lang;
+    const v = variantFor(lang);
+    if (!v || !Array.isArray(v.lines) || !v.lines.length) {
+      showMsg('no-translation');
+      // Attribution states the position honestly even with nothing to show (overlay only).
+      srcEl.textContent = 'لا توجد ترجمة منشورة متاحة — الكلمات الأصلية فقط';
+      srcEl.dataset.url = '';
+      srcEl.hidden = false;
+      return;
+    }
+    status = 'ok';
+    for (const s of surfaces) {
+      s.msgEl.hidden = true;
+      s.windowEl.hidden = false;
+    }
+    lines = v.lines.map((l) => ({ t: typeof l.t === 'number' ? l.t : null, text: l.text || '' }));
+    const kindLabel = v.kind === 'published-translation' ? 'ترجمة منشورة' : 'الكلمات الأصلية';
+    srcEl.textContent = v.attribution ? `${v.attribution} • ${kindLabel}` : kindLabel;
+    srcEl.dataset.url = v.url || '';
+    srcEl.hidden = false;
+    syncLangBtns();
+    current = -2;
+    tick(true);
+  }
+
+  function showResult(r) {
+    if (!r || r.status !== 'ok' || !Array.isArray(r.lines) || !r.lines.length) {
+      result = null;
+      showMsg(r?.status);
+      return;
+    }
+    result = r;
+    // Automatic choice is the default: the song's own language.
+    setLang(r.lang === 'en' ? 'en' : 'ar');
+  }
+
+  function fetchLyrics(tr) {
+    const mine = ++seq;
+    key = `${tr.title}|${tr.artist}`;
+    keyDur = tr.dur;
+    titleEl.textContent = tr.artist ? `${tr.title} · ${tr.artist}` : tr.title;
+    result = null;
+    showMsg('loading');
+    bridge.lyrics({ title: tr.title, artist: tr.artist, dur: tr.dur })
+      .then((r) => { if (mine === seq) showResult(r); })
+      .catch(() => { if (mine === seq) showMsg('not-found'); });
+  }
+
+  function placeStrip(hasTrack) {
+    const parent = hasTrack ? body : view;
+    if (strip.parentElement !== parent) parent.append(strip);
+  }
+
+  // Follow the track always (the strip is on show in the expanded media tab): fetch on a
+  // title/artist change, retry once when a duration that was unknown becomes known (it picks
+  // the right version of the song), and say so plainly when nothing is playing.
+  function follow() {
+    const tr = track();
+    placeStrip(!!tr);
+    if (!tr) {
+      if (key !== null || status !== 'no-track') {
+        seq++; // an answer landing after the track ended is dropped
+        key = null;
+        result = null;
+        titleEl.textContent = '';
+        showMsg('no-track');
+      }
+      return;
+    }
+    const k = `${tr.title}|${tr.artist}`;
+    if (k !== key) { retried = false; fetchLyrics(tr); }
+    else if (!keyDur && tr.dur > 0 && !retried) { retried = true; fetchLyrics(tr); }
+  }
+
+  function renderSlot(el, idx) {
+    const line = idx >= 0 ? lines[idx] : null;
+    el.textContent = line ? line.text : '';
+    el.dir = line && arabic(line.text) ? 'rtl' : 'ltr';
+    el.lang = line && arabic(line.text) ? 'ar' : '';
+    el.classList.toggle('empty', !line);
+    // Long lines shrink a step instead of pushing the window around;
+    // CSS clamps overlay slots to two lines, strip slots to one.
+    el.classList.toggle('long', !!line && line.text.length > 64);
+    const seekable = !!line && typeof line.t === 'number';
+    el.classList.toggle('seekable', seekable);
+    el.title = seekable ? fmt(line.t) : '';
+    el.onclick = seekable ? () => {
+      bridge.mediaCmd(`seek ${line.t.toFixed(1)}`);
+      state.media.pos = line.t;
+      state.mediaAt = performance.now();
+      tick(true);
+    } : null;
+  }
+
+  function tick(force) {
+    if (!lines.length) return;
+    const i = LyricsWindow.currentAt(lines, mediaPos());
+    if (i === current && !force) return;
+    const moved = i !== current;
+    current = i;
+    const idx = LyricsWindow.slots(i, lines.length);
+    for (const s of surfaces) {
+      s.slotEls.forEach((el, n) => renderSlot(el, idx[n]));
+      if (moved && !force) {
+        // One short fade/slide as the window steps; slots are fixed-size so
+        // nothing else shifts.
+        s.windowEl.classList.remove('step');
+        void s.windowEl.offsetWidth; // restart the animation
+        s.windowEl.classList.add('step');
+      }
+    }
+  }
+
+  function setOpen(on) {
+    open = on;
+    panel.hidden = !on;
+    btn.classList.toggle('on', on);
+    view.classList.toggle('lyrics-open', on);
+    if (on) { follow(); tick(true); } // already following; just paint the overlay now
+  }
+
+  btn.addEventListener('click', () => setOpen(!open));
+  panel.querySelector('.ly-close').addEventListener('click', () => setOpen(false));
+  langBtns.forEach((b) => b.addEventListener('click', () => { if (result) setLang(b.dataset.lang); }));
+  srcEl.addEventListener('click', (e) => {
+    e.preventDefault();
+    if (srcEl.dataset.url) bridge.lyricsSource?.(srcEl.dataset.url);
+  });
+
+  showMsg('no-track');
+  follow(); // fetch for whatever is already playing, overlay or not
+  setInterval(() => { follow(); tick(false); }, 250);
+})();
