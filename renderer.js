@@ -362,7 +362,12 @@ function sizeCanvases() {
   bd.style.height = `${window.innerHeight}px`;
 }
 sizeCanvases();
-window.addEventListener('resize', sizeCanvases);
+window.addEventListener('resize', () => {
+  sizeCanvases();
+  // measure against the window as it is now, not the size at the last anchor:
+  // a maximize/restore/DPI change must settle without a focus or mouse event
+  positionIsland();
+});
 
 // the backdrop arrives as raw pixels (BGRA, Windows' order): swapped to RGBA, then drawn blurred
 bridge.onBackdrop(async (frame) => {
@@ -588,6 +593,92 @@ function setAccentFromImage(img) {
   } catch {}
 }
 
+// ---- experimental artwork background (artworkBg, default off) ----
+// Palette from the real session thumbnail only (never the placeholder tile):
+// quantize a 32x32 sample, score buckets by population weighted toward
+// saturation, take up to three hue-separated colours. Near-monochrome or
+// grey covers return null and the island keeps its current look.
+function extractPalette(px) {
+  const buckets = new Map();
+  let total = 0, saturated = 0;
+  for (let i = 0; i + 3 < px.length; i += 4) {
+    const r = px[i], g = px[i + 1], b = px[i + 2];
+    if (px[i + 3] < 200) continue;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b);
+    const sat = max ? (max - min) / max : 0;
+    total++;
+    if (sat >= 0.25 && max >= 40) saturated++;
+    const key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+    const bk = buckets.get(key) || { r: 0, g: 0, b: 0, n: 0, sat: 0 };
+    bk.r += r; bk.g += g; bk.b += b; bk.n++; bk.sat += sat;
+    buckets.set(key, bk);
+  }
+  // a cover that is mostly grey/black/white has no colour to give: do not invent one
+  if (!total || saturated / total < 0.08) return null;
+  const scored = [...buckets.values()]
+    .map((bk) => {
+      const r = bk.r / bk.n, g = bk.g / bk.n, b = bk.b / bk.n, sat = bk.sat / bk.n;
+      return { r, g, b, sat, score: bk.n * (0.15 + sat * sat * 2.2) };
+    })
+    .filter((c) => c.sat >= 0.22 && Math.max(c.r, c.g, c.b) >= 40)
+    .sort((a, b) => b.score - a.score);
+  if (!scored.length) return null;
+  const hue = (c) => {
+    const max = Math.max(c.r, c.g, c.b), min = Math.min(c.r, c.g, c.b), d = max - min;
+    if (!d) return 0;
+    const h = max === c.r ? ((c.g - c.b) / d) % 6 : max === c.g ? (c.b - c.r) / d + 2 : (c.r - c.g) / d + 4;
+    return (h * 60 + 360) % 360;
+  };
+  const picked = [];
+  for (const c of scored) {
+    if (picked.length >= 3) break;
+    if (picked.some((q) => Math.min(Math.abs(hue(c) - hue(q)), 360 - Math.abs(hue(c) - hue(q))) < 28)) continue;
+    // tame brightness so the glow stays behind text, never competing with it
+    const k = Math.min(1, 185 / Math.max(c.r, c.g, c.b));
+    picked.push([Math.round(c.r * k), Math.round(c.g * k), Math.round(c.b * k)]);
+  }
+  return picked.length ? picked : null;
+}
+if (typeof module !== 'undefined' && module.exports) module.exports = { extractPalette };
+
+let artPalette = null;      // current track's palette (null = no art / monochrome)
+let artPaletteKey = null;   // cache key: title + sampled hash of the thumbnail
+let artbgFront = 0;
+function artbgGradient(pal) {
+  const [a, b, c] = [pal[0], pal[1] || pal[0], pal[2] || pal[1] || pal[0]];
+  const rgba = (col, al) => `rgba(${col[0]}, ${col[1]}, ${col[2]}, ${al})`;
+  // accent at the edges/corners, centre (where text sits) stays near-clear
+  return [
+    `radial-gradient(90% 130% at 0% 100%, ${rgba(a, 0.34)}, transparent 62%)`,
+    `radial-gradient(80% 120% at 100% 0%, ${rgba(b, 0.26)}, transparent 60%)`,
+    `radial-gradient(70% 90% at 100% 100%, ${rgba(c, 0.18)}, transparent 65%)`,
+    `linear-gradient(180deg, transparent 55%, rgba(8, 8, 12, .28))`, // scrim under lower text
+  ].join(', ');
+}
+function updateArtBg() {
+  const layers = $$('.artbg');
+  if (!layers.length) return;
+  const on = state.features.artworkBg === true && artPalette && state.media.has;
+  if (!on) { layers.forEach((l) => l.classList.remove('on')); return; }
+  const next = layers[1 - artbgFront];
+  next.style.background = artbgGradient(artPalette);
+  next.classList.add('on');
+  layers[artbgFront].classList.remove('on');
+  artbgFront = 1 - artbgFront;
+}
+function paletteFromImage(img, key) {
+  try {
+    const c = document.createElement('canvas');
+    c.width = c.height = 32;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(img, 0, 0, 32, 32);
+    const pal = extractPalette(ctx.getImageData(0, 0, 32, 32).data);
+    if (key !== artPaletteKey) return; // track moved on while decoding
+    artPalette = pal;
+    updateArtBg();
+  } catch {}
+}
+
 // Gradient tile with a note, used until (or when) the player provides no artwork.
 function placeholderArt(seed) {
   const c = document.createElement('canvas');
@@ -607,10 +698,18 @@ function placeholderArt(seed) {
   return c.toDataURL('image/png');
 }
 
-function setArt(url) {
+let lastArtUrl = null;
+let lastArtKey = null;
+function setArt(url, real) {
+  if (url === lastArtUrl && artPaletteKey === lastArtKey) return; // media ticks repeat the thumbnail; decode once per track
+  lastArtUrl = url;
+  lastArtKey = artPaletteKey;
   ['#c-art', '#vc-art', '#p-art', '#m-art', '#m-art-glow'].forEach((s) => ($(s).src = url));
   const img = new Image();
-  img.onload = () => setAccentFromImage(img);
+  img.onload = () => {
+    setAccentFromImage(img);
+    if (real) paletteFromImage(img, artPaletteKey);
+  };
   img.src = url;
 }
 
@@ -660,11 +759,17 @@ bridge.onMedia((m) => {
     }
     lastTrack = key;
     hasRealArt = false;
+    artPalette = null;
+    artPaletteKey = null;
+    updateArtBg(); // fade to the plain look; never colour from the placeholder
     if (key) setArt(placeholderArt(m.title + m.app));
   }
   if (m.thumb) {
     hasRealArt = true;
-    setArt(`data:image/png;base64,${m.thumb}`);
+    let h = 0;
+    for (let i = 0; i < m.thumb.length; i += 997) h = (h * 31 + m.thumb.charCodeAt(i)) >>> 0;
+    artPaletteKey = `${key}|${m.thumb.length}|${h}`;
+    setArt(`data:image/png;base64,${m.thumb}`, true);
   }
 
   if (m.has) {
@@ -783,8 +888,32 @@ $('#vol-btn').addEventListener('click', () => {
   bridge.mediaCmd('mute');
 });
 
+// Ctrl+wheel (and a trackpad pinch, which WebView2 sends as Ctrl+wheel) zooms the island:
+// the same islandZoom the Settings stepper sets, in 5% steps, 75-200%. Capture phase, so it
+// wins over a page's own scrolling; plain wheel is untouched and still scrolls / sets volume.
+// The send is debounced - a spin of the wheel is one features write - and the features event
+// back keeps the Settings stepper in step.
+let zoomAcc = 0;
+let zoomTimer = 0;
 island.addEventListener('wheel', (e) => {
-  if (e.target.closest('.picker-list, .clip-list, .shelf-items') || state.vol === null) return;
+  if (!e.ctrlKey) return;
+  e.preventDefault();
+  e.stopPropagation();
+  // one mouse notch (deltaY 100, or 3 lines) is one 5% step; trackpads accumulate
+  zoomAcc += e.deltaMode === 1 ? -e.deltaY / 3 : -e.deltaY / 100;
+  const steps = Math.trunc(zoomAcc);
+  if (!steps) return;
+  zoomAcc -= steps;
+  const cur = Number(state.features.islandZoom) || 100;
+  const next = Math.max(75, Math.min(200, cur + steps * 5));
+  if (next === cur) return;
+  state.features.islandZoom = next; // optimistic: the next notch builds on this one
+  clearTimeout(zoomTimer);
+  zoomTimer = setTimeout(() => bridge.setFeatures({ islandZoom: next }), 150);
+}, { passive: false, capture: true });
+
+island.addEventListener('wheel', (e) => {
+  if (e.ctrlKey || e.target.closest('.picker-list, .clip-list, .shelf-items') || state.vol === null) return;
   e.preventDefault();
   // proportional to the scroll distance: one mouse notch ≈ 3%, touchpads move in fine steps
   const perPx = e.deltaMode === 1 ? 0.01 : 0.0003;
@@ -1099,6 +1228,7 @@ function applyFeatures(f) {
   $$('[data-feat]').forEach((el) => el.classList.toggle('off', !feat(el.dataset.feat)));
   if ($('.info-slide.on')?.classList.contains('off')) showSlide(0);
   refreshTabs();
+  updateArtBg(); // toggle applies immediately; off restores the plain look
   render();
   window.dispatchEvent(new CustomEvent('island:features', { detail: state.features }));
 }

@@ -18,7 +18,8 @@ SetCompressor /SOLID lzma
 !include "WordFunc.nsh"
 !include "LogicLib.nsh"
 
-!define APP "Nova Island"
+!define APP "Nova Island" ; build identity: exe name, install folder, shortcuts target
+!define DISPLAY "Astro Island" ; user-visible name
 !define PUBLISHER "AmerTech"
 ; electron-builder's UUID v5 of the appId com.dynamicnova.app: keeps one entry in Installed apps
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\a9c08701-fc32-5535-8c18-9dda7436a24c"
@@ -27,17 +28,17 @@ SetCompressor /SOLID lzma
 !define WEBVIEW2 "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 !define ROOT "..\..\.."
 
-Name "${APP}"
+Name "${DISPLAY}"
 OutFile "${OUT}"
 InstallDir "$LOCALAPPDATA\Programs\${APP}"
-BrandingText "${APP} ${VERSION} by ${PUBLISHER}"
+BrandingText "${DISPLAY} ${VERSION} by ${PUBLISHER}"
 ShowInstDetails nevershow
 ShowUninstDetails nevershow
 
 VIProductVersion "${VERSION}.0"
-VIAddVersionKey "ProductName" "${APP}"
+VIAddVersionKey "ProductName" "${DISPLAY}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
-VIAddVersionKey "FileDescription" "${APP} Setup"
+VIAddVersionKey "FileDescription" "${DISPLAY} Setup"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "Copyright (C) 2026 ${PUBLISHER}. GPL v3."
@@ -52,14 +53,14 @@ VIAddVersionKey "LegalCopyright" "Copyright (C) 2026 ${PUBLISHER}. GPL v3."
 !define MUI_HEADERIMAGE_UNBITMAP "art\header.bmp"
 !define MUI_ABORTWARNING
 
-!define MUI_WELCOMEPAGE_TITLE "Welcome to ${APP} ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "A living island for your Windows desktop: music, prayer times, downloads, apps and more, right at the top of the screen.$\r$\n$\r$\nYour settings are kept if ${APP} is already installed.$\r$\n$\r$\nClick Next to continue."
+!define MUI_WELCOMEPAGE_TITLE "Welcome to ${DISPLAY} ${VERSION}"
+!define MUI_WELCOMEPAGE_TEXT "A living island for your Windows desktop: music, prayer times, downloads, apps and more, right at the top of the screen.$\r$\n$\r$\nYour settings are kept if ${DISPLAY} is already installed.$\r$\n$\r$\nClick Next to continue."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${ROOT}\LICENSE"
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN
-!define MUI_FINISHPAGE_RUN_TEXT "Run ${APP}"
+!define MUI_FINISHPAGE_RUN_TEXT "Run ${DISPLAY}"
 !define MUI_FINISHPAGE_RUN_FUNCTION RunApp
 !insertmacro MUI_PAGE_FINISH
 
@@ -161,7 +162,7 @@ Function .onInit
         ${IfNot} ${Errors}
           !insertmacro StartApp
         ${ElseIfNot} ${Silent}
-          MessageBox MB_OK|MB_ICONEXCLAMATION "${APP} is installed in $INSTDIR, and updating it there needs administrator rights.$\r$\n$\r$\nRun the installer again and choose Yes when Windows asks."
+          MessageBox MB_OK|MB_ICONEXCLAMATION "${DISPLAY} is installed in $INSTDIR, and updating it there needs administrator rights.$\r$\n$\r$\nRun the installer again and choose Yes when Windows asks."
         ${EndIf}
       ${EndIf}
       Quit
@@ -177,7 +178,7 @@ Function .onInit
   ${If} $0 == ""
   ${OrIf} $0 == "0.0.0.0"
     ${IfNot} ${Silent}
-      MessageBox MB_YESNO|MB_ICONINFORMATION "${APP} needs Microsoft Edge WebView2, a free part of Windows that is missing on this PC.$\r$\n$\r$\nOpen Microsoft's download page now? (${APP} installs either way.)" IDNO +2
+      MessageBox MB_YESNO|MB_ICONINFORMATION "${DISPLAY} needs Microsoft Edge WebView2, a free part of Windows that is missing on this PC.$\r$\n$\r$\nOpen Microsoft's download page now? (${DISPLAY} installs either way.)" IDNO +2
       ExecShell "open" "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
     ${EndIf}
   ${EndIf}
@@ -220,13 +221,13 @@ Section "Install"
   ${EndIf}
   ${If} ${Errors}
     SetErrorLevel 2
-    MessageBox MB_ICONSTOP "Nova Island is still running and couldn't be replaced. Close it and run the installer again." /SD IDOK
+    MessageBox MB_ICONSTOP "Astro Island is still running and couldn't be replaced. Close it and run the installer again." /SD IDOK
     Abort
   ${EndIf}
   WriteUninstaller "$INSTDIR\Uninstall ${APP}.exe"
 
   ; Installed apps
-  WriteRegStr HKCU "${UNINST_KEY}" "DisplayName" "${APP}"
+  WriteRegStr HKCU "${UNINST_KEY}" "DisplayName" "${DISPLAY}"
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINST_KEY}" "Publisher" "${PUBLISHER}"
   WriteRegStr HKCU "${UNINST_KEY}" "Comments" "A living island for your Windows desktop"
@@ -241,10 +242,13 @@ Section "Install"
   WriteRegDWORD HKCU "${UNINST_KEY}" "EstimatedSize" $0
 
   ; shortcuts: the Start menu always; the desktop on a new install, and kept as it is on an update
-  CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${APP}.exe" "" "$INSTDIR\${APP}.exe" 0
+  Delete "$SMPROGRAMS\${APP}.lnk" ; pre-rename shortcut
+  CreateShortcut "$SMPROGRAMS\${DISPLAY}.lnk" "$INSTDIR\${APP}.exe" "" "$INSTDIR\${APP}.exe" 0
   ${If} $IsUpdate == 0
   ${OrIf} ${FileExists} "$DESKTOP\${APP}.lnk"
-    CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\${APP}.exe" "" "$INSTDIR\${APP}.exe" 0
+  ${OrIf} ${FileExists} "$DESKTOP\${DISPLAY}.lnk"
+    Delete "$DESKTOP\${APP}.lnk"
+    CreateShortcut "$DESKTOP\${DISPLAY}.lnk" "$INSTDIR\${APP}.exe" "" "$INSTDIR\${APP}.exe" 0
   ${EndIf}
 
   ; Start with Windows, if it was on: the new path (1.7's could point at a folder that moved)
@@ -273,7 +277,9 @@ Section "Uninstall"
   Delete "$INSTDIR\${APP}.exe"
   Delete "$INSTDIR\Uninstall ${APP}.exe"
   RMDir "$INSTDIR"
+  Delete "$SMPROGRAMS\${DISPLAY}.lnk"
   Delete "$SMPROGRAMS\${APP}.lnk"
+  Delete "$DESKTOP\${DISPLAY}.lnk"
   Delete "$DESKTOP\${APP}.lnk"
   DeleteRegValue HKCU "${RUN_KEY}" "${RUN_VALUE}"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "${RUN_VALUE}"

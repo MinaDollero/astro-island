@@ -5,10 +5,16 @@
 //! carries the same first reading), kept on disk for a day (psalia-pool.json in the data
 //! folder, below) so a restart doesn't re-download ~800 KB, quoted exactly as published,
 //! with reference,
-//! translation and read-in-context / whole-chapter links. If psalia can't be
-//! fetched or parsed, the fallback is the older st-takla.org path: one curated psalm page,
-//! decoded from windows-1256 and parsed for its numbered verses (parsed psalms cached in
-//! memory, at most CACHE_CAP). No verse is ever made up: a page that doesn't parse the way
+//! translation and read-in-context / whole-chapter links. The pool is whole-Bible
+//! (365 readings across 52 books; Psalms are 85 of them) and the pick is uniform across
+//! the whole pool — nothing filters it to Psalms. Fallbacks stay whole-Bible too: a stale
+//! disk-cached pool, then the static page's one reading, then no verse at all. The older
+//! st-takla.org psalm pages are NOT a verse fallback any more (they would quietly make
+//! fallback days Psalms-only); they remain only as the Psalms player's text source
+//! (fetch_psalm_verses, windows-1256, parsed psalms cached in memory, at most CACHE_CAP).
+//! The passage reader (verse-chapter) fetches psalia's per-book JSON
+//! (ar/data/{CODE}.json) and serves one chapter, cached in memory. No verse is ever made
+//! up: a page that doesn't parse the way
 //! the verified markup does yields nothing, and that slot simply shows no verse. The island
 //! prefetches one verse ahead, so the slot itself never waits on the network.
 use std::{
@@ -22,18 +28,12 @@ use std::{
 
 use serde_json::{json, Value};
 
-/// The psalms verses are drawn from: a curated set spread across the Psalter (the well-known
-/// ones a reader would recognise), not all 150, so a verse at the hour is a familiar one and
-/// the cache stays useful. Psalm 119 is left out on purpose: at 176 verses it would swamp the
-/// rotation if verses were picked psalm-first only rarely — and its page is the biggest.
-pub const PSALMS: &[u32] = &[
-    1, 8, 19, 23, 27, 34, 37, 42, 46, 51, 63, 84, 90, 91, 100, 103, 118, 121, 130, 139, 145, 150,
-];
-
 /// Parsed psalms kept in memory; the oldest goes when a new one arrives past this.
 const CACHE_CAP: usize = 10;
+/// Chapters kept for the passage reader; the oldest goes past this.
+const CHAPTER_CACHE_CAP: usize = 10;
 /// One descriptive request per uncached psalm, never on the UI thread (router.rs `later`).
-const USER_AGENT: &str = "NovaIsland/1.0 (desktop verse; +https://st-takla.org)";
+const USER_AGENT: &str = "AstroIsland/1.0 (desktop verse; +https://st-takla.org)";
 const PSALIA_URL: &str = "https://www.psalia.com/ar/random-bible-verse/";
 /// The pool the page itself draws from (verse-tools.js fetches it client-side; the
 /// server-rendered page always carries the same first reading, so a fresh GET of the
@@ -49,7 +49,7 @@ const POOL_CACHE_FILE: &str = "psalia-pool.json";
 /// fixed set of readings, so this only bounds how stale a changed pool can be, while a
 /// restart within the day costs one disk read instead of an ~800 KB download.
 const POOL_CACHE_TTL_SECS: u64 = 24 * 60 * 60;
-const PSALIA_UA: &str = "NovaIsland/1.0 (desktop verse; +https://www.psalia.com)";
+const PSALIA_UA: &str = "AstroIsland/1.0 (desktop verse; +https://www.psalia.com)";
 const TIMEOUT_MS: i32 = 8_000;
 /// A psalm page is ~150 KB; anything far bigger is not the page we asked for.
 const MAX_BYTES: usize = 2 * 1024 * 1024;
@@ -60,8 +60,9 @@ struct Cache {
     psalms: HashMap<u32, Vec<(u32, String)>>,
     /// insertion order, for evicting the oldest past CACHE_CAP
     order: Vec<u32>,
-    /// the st-takla verse shown last, so the same one never comes twice in a row
-    last: Option<(u32, u32)>,
+    /// chapters fetched for the passage reader, (book code, chapter) -> payload
+    chapters: HashMap<(String, u32), Value>,
+    chapter_order: Vec<(String, u32)>,
     /// the psalia verse shown last, by its code ("PSA:46:10")
     last_code: Option<String>,
     /// psalia's 365-reading pool, loaded once per run (fresh disk cache or network)
@@ -145,32 +146,6 @@ pub fn fetch_psalm_verses(n: u32) -> Option<Vec<(u32, String)>> {
         c.psalms.insert(n, verses.clone());
     });
     Some(verses)
-}
-
-/// Picks a verse from `verses` of psalm `n`, avoiding the one shown last when there is a choice,
-/// remembers it, and shapes the answer for the island.
-fn pick(n: u32, verses: &[(u32, String)]) -> Value {
-    let last = with_cache(|c| c.last);
-    let mut i = below(verses.len());
-    if verses.len() > 1 && last == Some((n, verses[i].0)) {
-        i = (i + 1 + below(verses.len() - 1)) % verses.len();
-    }
-    let (verse, text) = &verses[i];
-    with_cache(|c| c.last = Some((n, *verse)));
-    let url = crate::psalms::source_url(n as i64);
-    json!({
-        "text": text,
-        "ref": format!("مزمور {n} : {verse}"),
-        "reference": format!("مزمور {n} : {verse}"),
-        "translation": Value::Null,
-        "code": format!("PSA:{n}:{verse}"),
-        "contextUrl": url,
-        "chapterUrl": url,
-        "source": "st-takla",
-        "url": url,
-        "psalm": n,
-        "verse": verse,
-    })
 }
 
 /// Unix seconds now, 0 when the clock is before the epoch (then every cache file looks
@@ -274,8 +249,8 @@ fn fetch_psalia_pool_network() -> Option<(Vec<u8>, Vec<PsaliaVerse>)> {
 /// psalia's reading pool. Fallback order: memory (loaded earlier this run), then a fresh
 /// disk cache (no network at all), then the network (a success refreshes the disk cache
 /// and memory), then a stale disk cache when the network fails. None only when there is
-/// no usable cache and the fetch fails too (the caller then tries the page itself, then
-/// st-takla). A stale pool served after a failed refetch is deliberately NOT kept in
+/// no usable cache and the fetch fails too (the caller then tries the page itself,
+/// then shows no verse). A stale pool served after a failed refetch is deliberately NOT kept in
 /// memory, so the next verse slot retries the refresh instead of staying stale all run;
 /// this runs only on the prefetch, never at boot and never on the UI thread, and the
 /// lock is never held across the request or the disk read.
@@ -312,7 +287,12 @@ fn fetch_psalia_page() -> Option<PsaliaVerse> {
 }
 
 fn psalia_value(v: &PsaliaVerse) -> Value {
+    let mut seg = v.code.split(':');
+    let (book, chapter, verse) = (seg.next(), seg.next(), seg.next());
     json!({
+        "book": book,
+        "chapter": chapter.and_then(|c| c.parse::<u32>().ok()),
+        "verse": verse.and_then(|c| c.parse::<u32>().ok()),
         "text": v.text,
         "ref": v.reference,
         "reference": v.reference,
@@ -325,46 +305,103 @@ fn psalia_value(v: &PsaliaVerse) -> Value {
     })
 }
 
-/// The st-takla fallback: a verse from a random curated psalm, or a cached psalm's verse
-/// when the fetch fails; null when nothing is cached either.
-fn st_takla_verse() -> Value {
-    let n = PSALMS[below(PSALMS.len())];
-    if let Some(verses) = fetch_psalm_verses(n) {
-        return pick(n, &verses);
+/// Uniform pick across the whole pool (no book filter anywhere), avoiding only the
+/// verse shown last when there is a choice.
+fn pick_index<'a>(
+    len: usize,
+    last_code: Option<&str>,
+    code_at: impl Fn(usize) -> &'a str,
+) -> usize {
+    let mut i = below(len);
+    if len > 1 && last_code == Some(code_at(i)) {
+        i = (i + 1 + below(len - 1)) % len;
     }
-    let cached: Vec<(u32, Vec<(u32, String)>)> =
-        with_cache(|c| c.psalms.iter().map(|(k, v)| (*k, v.clone())).collect());
-    if cached.is_empty() {
-        return Value::Null;
-    }
-    let (n, verses) = &cached[below(cached.len())];
-    pick(*n, verses)
+    i
 }
 
 /// Channel "verse-get": one random verse as {text, ref, reference, translation, code,
-/// contextUrl, chapterUrl, source, url} (st-takla fallback adds psalm/verse). psalia's
-/// pool is the source, picked at random avoiding the verse shown last; the static page,
-/// then st-takla, are fallbacks. Null only when everything fails with an empty cache.
+/// book, chapter, verse, contextUrl, chapterUrl, source, url}. psalia's whole-Bible pool
+/// is the source, picked uniformly avoiding the verse shown last; the static page (also
+/// whole-Bible pool stock) is the only fallback, then null — never a Psalms-only verse.
 /// Runs on a worker thread (router.rs `later`).
 pub fn random_verse() -> Value {
     if let Some(pool) = fetch_psalia_pool() {
         let last = with_cache(|c| c.last_code.clone());
-        let mut i = below(pool.len());
-        if pool.len() > 1 && last.as_deref() == Some(pool[i].code.as_str()) {
-            i = (i + 1 + below(pool.len() - 1)) % pool.len();
-        }
+        let i = pick_index(pool.len(), last.as_deref(), |i| pool[i].code.as_str());
         let v = &pool[i];
         with_cache(|c| c.last_code = Some(v.code.clone()));
         return psalia_value(v);
     }
     if let Some(v) = fetch_psalia_page() {
-        // the static page's one reading: only when it isn't the verse just shown
         if with_cache(|c| c.last_code.as_deref() != Some(v.code.as_str())) {
             with_cache(|c| c.last_code = Some(v.code.clone()));
             return psalia_value(&v);
         }
     }
-    st_takla_verse()
+    Value::Null
+}
+
+/// A psalia book code as the pool spells them ("PSA", "MAT", "1JO"): 2-4 chars,
+/// uppercase ASCII letters/digits, at least one letter. Anything else never reaches a URL.
+pub fn valid_book_code(code: &str) -> bool {
+    (2..=4).contains(&code.len())
+        && code
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        && code.chars().any(|c| c.is_ascii_uppercase())
+}
+
+/// Channel "verse-chapter": one chapter of any book for the in-app passage reader,
+/// {code, book, chapter, translation, verses: [{n, t}], url}, or null when the code or
+/// chapter is out of range or the book can't be fetched/parsed. Fetches psalia's
+/// per-book JSON once per chapter (memory cache, CHAPTER_CACHE_CAP chapters), worker
+/// thread only, 8 s timeout, descriptive UA. The whole book file is downloaded (the
+/// largest, Genesis, is ~380 KB) but only the asked chapter is kept.
+pub fn chapter(code: &str, chapter: u32) -> Value {
+    if !valid_book_code(code) || !(1..=200).contains(&chapter) {
+        return Value::Null;
+    }
+    let key = (code.to_string(), chapter);
+    if let Some(v) = with_cache(|c| c.chapters.get(&key).cloned()) {
+        return v;
+    }
+    let url = format!("https://www.psalia.com/ar/data/{code}.json");
+    let headers = format!("User-Agent: {PSALIA_UA}\r\nAccept: application/json\r\n");
+    let Ok(r) = nova_core::http::request("GET", &url, &headers, None, TIMEOUT_MS) else {
+        return Value::Null;
+    };
+    if !r.ok() || r.body.len() > MAX_BYTES {
+        nova_core::log::info(&format!(
+            "verse: book {code} not usable (HTTP {})",
+            r.status
+        ));
+        return Value::Null;
+    }
+    let Some((book, verses)) = parse_book_chapter(&r.body, chapter) else {
+        nova_core::log::info(&format!(
+            "verse: book {code} chapter {chapter} did not parse"
+        ));
+        return Value::Null;
+    };
+    let v = json!({
+        "code": code,
+        "book": book,
+        "chapter": chapter,
+        "translation": "ترجمة فان دايك (AVD)",
+        "verses": verses.iter().map(|(n, t)| json!({ "n": n, "t": t })).collect::<Vec<_>>(),
+        "url": format!("https://www.psalia.com/ar/read/?book={code}&chapter={chapter}"),
+    });
+    with_cache(|c| {
+        if !c.chapters.contains_key(&key) {
+            c.chapter_order.push(key.clone());
+            while c.chapter_order.len() > CHAPTER_CACHE_CAP {
+                let old = c.chapter_order.remove(0);
+                c.chapters.remove(&old);
+            }
+        }
+        c.chapters.insert(key, v.clone());
+    });
+    v
 }
 
 // ---- the verse schedule (Settings › Bible): an editable list of times of day ----
@@ -787,13 +824,40 @@ pub fn parse_psalia_pool(bytes: &[u8]) -> Vec<PsaliaVerse> {
         })
         .collect()
 }
+/// One chapter from psalia's per-book JSON (ar/data/{CODE}.json, verified live for
+/// PSA/MAT/JOH/REV/GEN): {"id":"MAT","name":"متى","chapters":[[{"n":1,"t":"…"},…],…]}.
+/// Returns (book name, [(verse number, text)]); None when the shape, the chapter, or
+/// the Arabic text isn't there — never wrong text.
+pub fn parse_book_chapter(bytes: &[u8], chapter: u32) -> Option<(String, Vec<(u32, String)>)> {
+    let book: Value = serde_json::from_slice(bytes).ok()?;
+    let name = book["name"].as_str()?.trim().to_string();
+    let rows = book["chapters"]
+        .get((chapter as usize).checked_sub(1)?)?
+        .as_array()?;
+    let mut verses: Vec<(u32, String)> = Vec::new();
+    for row in rows {
+        let n = row["n"].as_u64()? as u32;
+        let t = row["t"]
+            .as_str()?
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if n == 0 || t.is_empty() || !t.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c)) {
+            return None;
+        }
+        if !verses.iter().any(|(v, _)| *v == n) {
+            verses.push((n, t));
+        }
+    }
+    (!name.is_empty() && !verses.is_empty()).then_some((name, verses))
+}
 // PURE-END
 
 #[cfg(test)]
 mod tests {
     use super::{
-        cache_fresh, decode_cp1256, normalize_schedule, parse_psalia, parse_psalia_pool,
-        parse_verses,
+        cache_fresh, decode_cp1256, normalize_schedule, parse_book_chapter, parse_psalia,
+        parse_psalia_pool, parse_verses, pick_index, valid_book_code,
     };
     use serde_json::json;
 
@@ -931,6 +995,49 @@ mod tests {
             "https://www.psalia.com/ar/read/?book=MAT&chapter=11#verse-28"
         );
         assert!(parse_psalia_pool(b"not json").is_empty());
+    }
+
+    #[test]
+    fn parses_book_chapter_any_book() {
+        let mat = r#"{"id":"MAT","name":"متى","chapters":[
+          [{"n":1,"t":"كِتَابُ مِيلَادِ يَسُوعَ"},{"n":2,"t":"إِبْرَاهِيمُ وَلَدَ إِسْحَاقَ"}],
+          [{"n":1,"t":"وَلَمَّا وُلِدَ يَسُوعُ"}]]}"#
+            .as_bytes();
+        let (name, verses) = parse_book_chapter(mat, 2).expect("chapter 2 parses");
+        assert_eq!(name, "متى");
+        assert_eq!(verses, vec![(1, "وَلَمَّا وُلِدَ يَسُوعُ".to_string())]);
+        assert!(parse_book_chapter(mat, 3).is_none()); // past the last chapter
+        assert!(parse_book_chapter(mat, 0).is_none());
+        assert!(parse_book_chapter(b"not json", 1).is_none());
+        assert!(valid_book_code("PSA") && valid_book_code("1JO") && valid_book_code("REV"));
+        assert!(!valid_book_code("psa") && !valid_book_code("../etc") && !valid_book_code("123"));
+        assert!(!valid_book_code("TOOLONG") && !valid_book_code(""));
+    }
+
+    #[test]
+    fn pool_pick_is_whole_bible_unfiltered() {
+        // pool parse keeps every book; the pick can land on any index (no Psalms filter)
+        let pool = parse_psalia_pool(
+            r#"[
+              {"book":"GEN","chapter":1,"verse":1,"reference":"التكوين 1:1","text":"فِي الْبَدْءِ"},
+              {"book":"PSA","chapter":23,"verse":1,"reference":"المزامير 23:1","text":"الرَّبُّ رَاعِيَّ"},
+              {"book":"REV","chapter":22,"verse":5,"reference":"الرؤيا 22:5","text":"وَلاَ يَكُونُ لَيْلٌ"}
+            ]"#
+            .as_bytes(),
+        );
+        assert_eq!(pool.len(), 3);
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..300 {
+            seen.insert(pick_index(pool.len(), None, |i| pool[i].code.as_str()));
+        }
+        assert_eq!(seen.len(), 3, "every pool index is reachable");
+        // avoiding the last verse still reaches the others
+        for _ in 0..50 {
+            assert_ne!(
+                pick_index(3, Some("PSA:23:1"), |i| pool[i].code.as_str()),
+                1
+            );
+        }
     }
 
     #[test]

@@ -103,8 +103,6 @@ fn support_link(key: &str) -> Option<&'static str> {
         "github" => "https://github.com/NOVA-TECH-KIT/nova-island",
         "facebook" => "https://www.facebook.com/nova4kit/",
         "telegram" => "https://t.me/nova4apps",
-        "qrnova" => "https://github.com/NOVA-TECH-KIT/qr-nova/releases/latest",
-        "qrnova-src" => "https://github.com/NOVA-TECH-KIT/qr-nova",
         "startupapps" => "ms-settings:startupapps",
         _ => return None,
     })
@@ -121,7 +119,7 @@ fn lyrics_source_ok(url: &str) -> bool {
     };
     let host = rest.split(['/', '?', '#']).next().unwrap_or("");
     let host = host.split(':').next().unwrap_or("");
-    ["megalobiz.com", "arablyrics.com", "genius.com", "lrclib.net", "synclrc.dev"]
+    ["genius.com", "lrclib.net"]
         .iter()
         .any(|d| host == *d || host.ends_with(&format!(".{d}")))
 }
@@ -254,7 +252,7 @@ fn prefs_channel(app: &Rc<RefCell<App>>, channel: &str, args: &[Value], id: Opti
         }
         "plugin-install-file" => {
             let hwnd = app.borrow().prefs.as_ref().map(|p| p.hwnd);
-            match crate::files::pick(hwnd, "Install a plugin", false, Some(("Nova Island plugin", "*.nvp"))) {
+            match crate::files::pick(hwnd, "Install a plugin", false, Some(("Astro Island plugin", "*.nvp"))) {
                 Some(p) => app.borrow().plugins.install_file(&p),
                 None => Value::Null,
             }
@@ -725,12 +723,27 @@ pub fn handle(app: &Rc<RefCell<App>>, msg: Msg, src: Src) {
             }
             Value::Null
         }
-        // a random Bible verse for the next scheduled time (verse.rs: psalia.com, st-takla
-        // fallback): fetched and parsed on a worker thread, answered when it lands; the
-        // island keeps one ready ahead of the slot
+        // a random Bible verse for the next scheduled time (verse.rs: psalia.com's
+        // whole-Bible pool): fetched and parsed on a worker thread, answered when it
+        // lands; the island keeps one ready ahead of the slot
         "verse-get" => {
             later(app, id, crate::verse::random_verse);
             return;
+        }
+        // the passage reader (views/verse.js): one chapter of any book from psalia's
+        // per-book JSON, on a worker thread; code/chapter validated here and in verse.rs
+        "verse-chapter" => {
+            let code = arg0["code"].as_str().unwrap_or("").to_string();
+            let chapter = arg0["chapter"].as_u64().unwrap_or(0);
+            let verse = arg0["verse"].as_u64().unwrap_or(0);
+            if crate::verse::valid_book_code(&code)
+                && (1..=200).contains(&chapter)
+                && verse <= 300
+            {
+                later(app, id, move || crate::verse::chapter(&code, chapter as u32));
+                return;
+            }
+            Value::Null
         }
         // the verse times (Settings › Bible), so the island schedules from the same list;
         // changes arrive as "verse-schedule" events (prefs_channel above)

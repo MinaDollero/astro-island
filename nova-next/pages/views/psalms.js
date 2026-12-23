@@ -273,7 +273,7 @@
     link.href = sourceUrl(n);
     prBtn.classList.toggle('on', want);
     island.classList.toggle('psalms-on', want);
-    bridge.psalmsNow({ n, title: titleOf(n), playing: want });
+    bridge.psalmsNow({ n, title: titleOf(n), playing: want, pos: loaded === n ? audio.currentTime || 0 : 0, dur: Number.isFinite(audio.duration) ? audio.duration : 0 });
     render();
   }
 
@@ -379,6 +379,28 @@
 
   // from the Psalms window: a psalm, playing at once
   bridge.onPsalmsPlay((p) => choose(Number(p?.n) || 0));
+
+  // the lock screen / media flyout buttons (the app publishes this player as a Windows
+  // media session, smtc_publish.rs): play, pause, next, previous, seek:<sec>
+  bridge.onPsalmsControl?.((cmd) => {
+    if (cmd === 'play') play();
+    else if (cmd === 'pause') pause();
+    else if (cmd === 'next') choose(n + 1);
+    else if (cmd === 'prev') choose(n - 1);
+    else if (typeof cmd === 'string' && cmd.startsWith('seek:') && loaded === n && audio.duration > 0) {
+      audio.currentTime = Math.max(0, Math.min(audio.duration, Number(cmd.slice(5)) || 0));
+      tick(true);
+      sync();
+    }
+  });
+
+  // keep the published session's timeline honest while playing (once a second is plenty
+  // for the lock screen; sync() covers play/pause/change at once)
+  let lastSentSec = -1;
+  audio.addEventListener('timeupdate', () => {
+    const sec = Math.floor(audio.currentTime || 0);
+    if (want && sec !== lastSentSec) { lastSentSec = sec; sync(); }
+  });
   bridge.psalmsList().then((list) => { titles = Array.isArray(list) ? list : []; sync(); }).catch(() => {});
 
   status('اضغط للتشغيل');

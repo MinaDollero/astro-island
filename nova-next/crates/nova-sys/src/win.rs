@@ -16,7 +16,7 @@ use windows::{
         },
         UI::{
             Input::KeyboardAndMouse::{GetKeyState, GetKeyboardLayout, GetLastInputInfo, LASTINPUTINFO},
-            WindowsAndMessaging::{GetClassNameW, GetForegroundWindow, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId},
+            WindowsAndMessaging::{GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, GWL_STYLE, SW_SHOWMAXIMIZED, WINDOWPLACEMENT, WS_MAXIMIZE},
         },
     },
 };
@@ -64,7 +64,11 @@ pub fn foreground_info() -> (String, String) {
     (process_name(pid), String::from_utf16_lossy(&buf[..n.max(0) as usize]))
 }
 
-/// The window in front covers its whole monitor (the desktop and taskbar don't count).
+/// The window in front covers its whole monitor in true full screen (the desktop and taskbar
+/// don't count, and neither does a merely maximized window: with an auto-hide taskbar the work
+/// area is the whole monitor, so a maximized browser's rect equals the monitor rect and the
+/// island vanished on switching to it - the bug this guard fixes. F11 / a game is not
+/// maximized, so it still counts).
 pub fn is_fullscreen() -> bool {
     let h = foreground();
     if h.is_invalid() {
@@ -85,8 +89,26 @@ pub fn is_fullscreen() -> bool {
             return false;
         }
         let m = mi.rcMonitor;
-        r.left == m.left && r.top == m.top && r.right == m.right && r.bottom == m.bottom
+        let covers = r.left == m.left && r.top == m.top && r.right == m.right && r.bottom == m.bottom;
+        counts_as_fullscreen(covers, is_maximized(h))
     }
+}
+
+/// Maximized (not full screen): the placement's show command, or the WS_MAXIMIZE style some
+/// windows keep without the placement agreeing.
+fn is_maximized(h: HWND) -> bool {
+    unsafe {
+        let mut wp = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        if GetWindowPlacement(h, &mut wp).is_ok() && wp.showCmd == SW_SHOWMAXIMIZED.0 as u32 {
+            return true;
+        }
+        GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_MAXIMIZE.0 != 0
+    }
+}
+
+/// Pure rule, unit-tested: covers the monitor AND not merely maximized.
+pub fn counts_as_fullscreen(covers_monitor: bool, maximized: bool) -> bool {
+    covers_monitor && !maximized
 }
 
 /// Whether a window covering the whole screen counts as "full screen" (Hide in full screen). Not
@@ -257,7 +279,7 @@ pub fn browser_json(proc: &str, fullscreen: bool) -> String {
 
 #[cfg(test)]
 mod fullscreen_tests {
-    use super::may_hide_island;
+    use super::{counts_as_fullscreen, may_hide_island};
 
     // each case is a bug users met: these must keep the island on screen
     #[test]
@@ -267,6 +289,16 @@ mod fullscreen_tests {
         assert!(!may_hide_island("ApplicationFrameWindow", "ScreenClippingHost"), "screen snip (Windows 10)");
         assert!(!may_hide_island("Progman", "explorer"), "the desktop");
         assert!(!may_hide_island("Shell_TrayWnd", "explorer"), "the taskbar");
+    }
+
+    #[test]
+    fn maximized_is_not_full_screen() {
+        // maximized browser + auto-hide taskbar: rect == monitor, island must stay
+        assert!(!counts_as_fullscreen(true, true));
+        // F11 / game: covers, not maximized
+        assert!(counts_as_fullscreen(true, false));
+        assert!(!counts_as_fullscreen(false, false));
+        assert!(!counts_as_fullscreen(false, true));
     }
 
     #[test]

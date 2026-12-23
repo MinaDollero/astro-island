@@ -61,6 +61,9 @@
   let lastTick = Date.now();
 
   function show(item) {
+    // a new card replaces whatever was up, including the verse passage reader overlay
+    const reader = document.getElementById('verse-reader');
+    if (reader) reader.hidden = true;
     layer.className = `layer l-reminder ${item.kind}`;
     const english = item.html != null;
     layer.dir = measure.dir = english ? 'ltr' : 'rtl';
@@ -76,13 +79,18 @@
     else delete ref.dataset.psalm;
     if (item.refUrl) ref.dataset.url = item.refUrl;
     else delete ref.dataset.url;
+    // what copy puts on the clipboard's second line: the reference alone, never the
+    // attribution/link text the card shows (views/card-copy.js)
+    if (item.copyRef) ref.dataset.copyRef = item.copyRef;
+    else delete ref.dataset.copyRef;
     const actions = $('#rm-actions');
     actions.replaceChildren(...(item.actions || []).map((a) => {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'rm-action';
       b.textContent = a.label;
-      b.dataset.url = a.url;
+      if (a.url) b.dataset.url = a.url;
+      if (a.act) b.dataset.act = a.act; // in-app action (verse reader), handled by its view
       return b;
     }));
     actions.hidden = !(item.actions && item.actions.length);

@@ -321,6 +321,10 @@
       },
       {
         "kind": "invoke",
+        "channel": "verse-chapter"
+      },
+      {
+        "kind": "invoke",
         "channel": "verse-schedule-get"
       },
       {

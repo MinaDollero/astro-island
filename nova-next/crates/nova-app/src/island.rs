@@ -26,7 +26,7 @@ pub fn create(wndproc: WNDPROC) -> windows::core::Result<HWND> {
         CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT | WS_EX_LAYERED,
             CLASS,
-            w!("Nova Island"),
+            w!("Astro Island"),
             WS_POPUP,
             0,
             0,
@@ -99,15 +99,18 @@ impl Window {
         }
     }
 
-    /// Called every system tick: when another app comes to the front, the island goes back on top.
-    /// A full-screen viewer (Photos) can open above the island or take its topmost place, and
-    /// the island stayed under every window until a restart. Our own windows (menus, Settings,
-    /// the mini player) are left alone.
+    /// Called every system tick (~500 ms): when another app comes to the front, the island goes
+    /// back on top, and every ~5 s regardless - a window can cover the island without a
+    /// foreground change (it raises itself, a browser restores over it), and the island stayed
+    /// buried until a restart. Our own windows (menus, Settings, the mini player) are left alone.
     pub fn keep_on_top(&self) {
         thread_local!(static LAST: Cell<isize> = const { Cell::new(0) });
+        thread_local!(static TICKS: Cell<u32> = const { Cell::new(0) });
         unsafe {
             let fg = GetForegroundWindow();
-            if LAST.with(|l| l.replace(fg.0 as isize)) == fg.0 as isize || !self.visible() {
+            let changed = LAST.with(|l| l.replace(fg.0 as isize)) != fg.0 as isize;
+            let periodic = TICKS.with(|t| { let n = t.get() + 1; t.set(n % 10); n % 10 == 0 });
+            if (!changed && !periodic) || !self.visible() {
                 return;
             }
             let (mut ours, mut theirs) = (0u32, 0u32);

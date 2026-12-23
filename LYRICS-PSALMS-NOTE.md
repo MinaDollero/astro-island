@@ -108,3 +108,74 @@ tiles/PRO badges/saved footer.
   view, media tab expanded height 300px. Fits at 75/100/200% zoom.
 - Psalia pool disk cache psalia-pool.json, 24h TTL, stale served on fetch
   failure, atomic write. No boot download when fresh.
+
+## Update 2026-12-23 #6 (wheel zoom, island disappearing, lyrics speed, lock screen, Astro tab)
+- Ctrl+wheel (pinch) zoom 75-200% 5%/notch, plain wheel untouched, stepper
+  syncs. Edge-drag skipped (click-through window, no resize border).
+- Island disappearing: cause confirmed - is_fullscreen was rect equality,
+  maximized browser + auto-hide taskbar counted as fullscreen. Maximized
+  windows (GetWindowPlacement/WS_MAXIMIZE) excluded; F11/game still hides
+  if hideFullscreen on. Topmost re-asserted on fg change + every ~5s.
+- Lyrics parallel race: timed sources concurrent, 4s timeouts, 750ms grace,
+  4.5s deadline + 1.5s translation cap, worst ~6s (was ~40s+). Cache 50
+  tracks disk-backed 7-day TTL. Per-source throttle locks.
+- Lock screen: island can never float there (secure desktop). Psalms player
+  publishes SMTC: title/artist/artwork (app icon)/transport/seek/timeline.
+  Lyrics impossible there. Browser sessions not re-published (already there).
+- Settings last tab renamed Astro, Coming Soon only.
+
+## Update 2026-12-23 #7 (Arabic coverage, switch hang, ellipsis, reader, whole Bible, copy, auto-mute)
+- LyricsHub adopted (synced LRC, transliterated titles only, artist agreement
+  required); lyricsat rejected (misses famous songs, heavy WP pages).
+- Arabic matching: full fold, transliteration similarity, suffix stripping,
+  query fallbacks, artist aliases, cross-script exact-artist+duration rule.
+  Coverage 10 Arabic tracks 7/10 -> 8/10 + تملي معاك plain->synced; remaining
+  misses absent from all sources. Race deadline 5.5s, worst ~7s.
+- Language switch hang cause: click silently dropped during fetch; now
+  pendingLang + جارٍ التحميل, current language stays, instant from cache.
+- Ellipsis/clamp removed; lines wrap RTL word-boundary, strip/island grow
+  (cap 312px), font tiers. 120-char Arabic line: 3 lines current in strip.
+- Verse reader in-app (context +-12 / whole chapter, highlighted, cached,
+  external link secondary); whole-Bible verified, st-takla verse fallback
+  dropped for consistency; copy = verse + reference, no URL.
+- Auto-mute ads autoMuteAds default off, heuristic, per-app mute, honest
+  limits (misses long ads, may mute short real clips).
+
+## Update 2026-12-23 #8 (v12: layout settle, clipboard expand)
+- Layout root cause: no WM_WINDOWPOSCHANGED handling, emit_layout dedupe,
+  browser-maximize relayout gated off while island active, page resize only
+  canvases. Now coalesced relayout on WINDOWPOSCHANGED/SIZE/SETTINGCHANGE/
+  ACTIVATEAPP/DPI/display, browser-rect change relayouts active or not,
+  renderer resize repositions, lyrics cap measured from innerHeight.
+- Clipboard: click clip copies + grows island to fit full wrapped text
+  (max +80px/312, scroll past), second click collapses, size restored on
+  tab leave/island collapse.
+- Toolchain: sandbox has no Java/Gradle/Android SDK (checked 2026-12-23).
+
+## Update 2026-12-23 #9 (v13: lyrics LRCLIB + Genius only)
+- Megalobiz/SyncLRC/arablyrics/LyricsHub deleted entirely (code, parsers,
+  gates, allowlist hosts; grep clean). LRCLIB first (syncedLyrics timing),
+  Genius text second, proportional labelled مزامنة تقريبية, translation
+  Genius-only. Cache versioned v2 (old-source entries dropped). Worst ~7s.
+- Coverage loss plainly: يا مسافر وحدك loses lyrics; تملي معاك (Arabic
+  script) depends on Genius (transliterated still LRCLIB synced);
+  كامل الأوصاف/قارئة الفنجان lose sync, plain proportional. Table 8/10 ->
+  6-7/10. Arabic coverage thinner - cost of two-source limit.
+
+## Update 2026-12-23 #10 (v14: experimental artwork background)
+- artworkBg toggle default off (Settings > Island > Now playing,
+  خلفية تجريبية من ألوان صورة الألبوم). Palette 2-3 saturated colours from
+  session thumbnail (JS canvas, saturation-weighted, monochrome rejected),
+  edge/corner glow, centre clear, 600ms crossfade, no-art fallback plain.
+- Artwork honesty: thumbnail is real stream (not URL) for Chromium
+  browsers (YouTube video thumb, YT Music album art) and Spotify desktop;
+  Firefox unreliable/no session; VLC none; WMP art when tagged (untested).
+
+## Update 2026-12-23 #11 (v15: rename to Astro Island)
+- User-visible name Astro Island everywhere (window title, tray, dialogs,
+  prefs i18n EN/AR Latin brand, Store DisplayName, toast, NSIS display,
+  site). Kept build identity: crates, exe name, LOCALAPPDATA folder,
+  updater asset pattern/FEED, window class names (another-copy detection),
+  Store Identity, screenshot folder.
+- NOTE: updater FEED still points at NOVA-TECH-KIT/nova-island, NOT
+  MinaDollero/astro-island - decision needed to repoint.

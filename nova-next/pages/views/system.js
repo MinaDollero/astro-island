@@ -84,7 +84,25 @@
     '<div class="clip-full-text" dir="auto"></div>';
   clipCard.append(full);
   let fullAt = -1;
-  const closeFull = () => { full.hidden = true; fullAt = -1; clipCard.classList.remove('reading'); };
+  // Grow the island so the whole clip reads wrapped, fitting the text up to a
+  // cap (window height - 8, like the lyrics strip); past that the text scrolls.
+  // Measured from the current window size at click time.
+  function fitFull() {
+    const island = document.getElementById('island');
+    if (!island || full.hidden) return;
+    const text = full.querySelector('.clip-full-text');
+    const extra = Math.max(0, Math.min(80, text.scrollHeight - text.clientHeight));
+    if (!extra) { island.style.removeProperty('--h'); return; }
+    const h = Math.min(window.innerHeight - 8, 232 + extra);
+    island.style.setProperty('--h', `${h}px`);
+    const y = parseFloat(island.style.getPropertyValue('--y')) || 0;
+    const maxY = window.innerHeight - 4;
+    if (y + h > maxY) island.style.setProperty('--y', `${Math.max(0, maxY - h)}px`);
+  }
+  const closeFull = () => {
+    full.hidden = true; fullAt = -1; clipCard.classList.remove('reading');
+    document.getElementById('island')?.style.removeProperty('--h');
+  };
   async function openFull(i) {
     const c = clipsNow[i];
     if (!c) return;
@@ -94,11 +112,22 @@
     full.classList.toggle('pinned', !!c.pinned);
     full.hidden = false;
     clipCard.classList.add('reading');
+    fitFull();
     const whole = await bridge.system.clipFull?.(i);
-    if (fullAt === i && typeof whole === 'string') full.querySelector('.clip-full-text').textContent = whole;
+    if (fullAt === i && typeof whole === 'string') { full.querySelector('.clip-full-text').textContent = whole; fitFull(); }
   }
+  // leaving the tab / collapsing the island puts the size back
+  new MutationObserver(() => {
+    const island = document.getElementById('island');
+    if (!full.hidden && (!island?.classList.contains('expanded') || !document.getElementById('v-system')?.classList.contains('active'))) closeFull();
+  }).observe(document.getElementById('island'), { attributes: true, attributeFilter: ['class'] });
+  new MutationObserver(() => {
+    if (!full.hidden && !document.getElementById('v-system')?.classList.contains('active')) closeFull();
+  }).observe(document.getElementById('v-system'), { attributes: true, attributeFilter: ['class'] });
   full.addEventListener('click', (e) => {
     const act = e.target.closest('[data-act]')?.dataset.act;
+    // second click (on the text itself, not a button) collapses back
+    if (!act) { closeFull(); return; }
     if (act === 'back') closeFull();
     if (act === 'copy' && fullAt >= 0) { bridge.system.copyClip(fullAt); full.classList.add('copied'); setTimeout(() => full.classList.remove('copied'), 900); }
     if (act === 'pin' && fullAt >= 0) { const c = clipsNow[fullAt]; bridge.system.pinClip?.(fullAt, !c.pinned); closeFull(); }
@@ -118,11 +147,13 @@
       const b = document.createElement('button');
       b.className = 'clip-item';
       b.dir = 'auto';
-      b.title = 'Click to copy';
+      b.title = 'Click to copy and show all';
       b.textContent = c.text.replace(/\s+/g, ' ').trim();
       b.addEventListener('click', () => {
+        // first click: copy (as before) and grow to show the whole text
         bridge.system.copyClip(i);
         b.classList.add('copied');
+        openFull(i);
       });
       const tools = document.createElement('span');
       tools.className = 'clip-tools';

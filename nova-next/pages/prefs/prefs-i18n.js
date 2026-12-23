@@ -1,11 +1,11 @@
 // The Settings window in Arabic (1.8): Settings › General › Language. The page stays as 1.7 wrote
 // it, in English; this layer puts the Arabic text over it, right to left, and follows every text
 // the page writes later (statuses, the stepper values, the plugin list). English comes back the
-// same way, without reloading. Names stay as they are: Nova Island, Ko-fi, InstaPay, GitHub.
+// same way, without reloading. Names stay as they are: Astro Island, Ko-fi, InstaPay, GitHub.
 (() => {
   const AR = {
     // window and sidebar
-    'Nova Island Settings': 'إعدادات Nova Island',
+    'Astro Island Settings': 'إعدادات Astro Island',
     'General': 'عام',
     'Island': 'الجزيرة',
     // Widgets (1.8)
@@ -23,7 +23,7 @@
     'On your desktop': 'على سطح المكتب',
     'Add': 'إضافة',
     'Update ready': 'التحديث جاهز',
-    'A new version of Nova Island is ready to install': 'إصدار جديد من Nova Island جاهز للتثبيت',
+    'A new version of Astro Island is ready to install': 'إصدار جديد من Astro Island جاهز للتثبيت',
     'Update now': 'حدّث الآن',
     'Check for updates': 'البحث عن تحديثات',
     'Check now': 'ابحث الآن',
@@ -75,7 +75,8 @@
     'Connections': 'الاتصالات',
     'Plugins': 'الإضافات',
     'Support': 'الدعم',
-    'More by Nova': 'المزيد من Nova',
+    'Astro': 'Astro',
+    'Coming Soon': 'قريبًا',
     'Nova on Facebook': 'Nova على فيسبوك',
     'Facebook': 'فيسبوك',
     'Telegram': 'تيليجرام',
@@ -108,6 +109,10 @@
     'Moves into the address bar, from its default place at the top': 'تنتقل إلى شريط العنوان من مكانها المعتاد في الأعلى',
     'Stays where it is; clicks go to the tabs below': 'تبقى في مكانها، وتصل النقرات إلى علامات التبويب أسفلها',
     'Hide in full screen': 'الإخفاء في وضع ملء الشاشة',
+    'Mute ads automatically': 'كتم الإعلانات تلقائيًا',
+    'Artwork background (experimental)': 'خلفية صورة الألبوم (تجريبي)',
+    'Tints the island background with colours from the album art': 'خلفية تجريبية من ألوان صورة الألبوم',
+    'Best-effort: mutes the browser during likely ads. It can guess wrong, muting a real clip or missing an ad': 'محاولة تلقائية لكتم صوت المتصفح أثناء الإعلانات المحتملة، وقد يخطئ أحيانًا فيكتم مقطعًا حقيقيًا أو يفوّت إعلانًا',
     'Auto-update': 'التحديث التلقائي',
     'Position': 'الموضع',
     'Reset': 'إعادة الضبط',
@@ -266,7 +271,7 @@
     'Running': 'يعمل',
     'Starting…': 'جارٍ التشغيل…',
     'Stopped': 'متوقف',
-    'Allow Nova Island in your antivirus, then restart it': 'اسمح لـ Nova Island في برنامج الحماية، ثم أعد تشغيله',
+    'Allow Astro Island in your antivirus, then restart it': 'اسمح لـ Astro Island في برنامج الحماية، ثم أعد تشغيله',
     'Error log': 'سجل الأخطاء',
     'Open': 'فتح',
     'Copy report': 'نسخ التقرير',
@@ -293,20 +298,13 @@
     'Tasks': 'المهام',
     'A to-do list on the island: due times, reminders and priority tags': 'قائمة مهام على الجزيرة: مواعيد وتذكيرات ووسوم للأولوية',
     // Support
-    'Nova Island is free, with no ads, and always will be. If it makes your day a little better:': 'Nova Island مجاني وبلا إعلانات، وسيبقى كذلك دائمًا. إن جعل يومك أجمل قليلًا:',
+    'Astro Island is free, with no ads, and always will be. If it makes your day a little better:': 'Astro Island مجاني وبلا إعلانات، وسيبقى كذلك دائمًا. إن جعل يومك أجمل قليلًا:',
     'Buy us a coffee': 'اشترِ لنا قهوة',
     'Ko-fi · cards and PayPal': 'Ko-fi · البطاقات وPayPal',
     'From Egypt': 'من مصر',
     'Star on GitHub': 'نجمة على GitHub',
     'Free, and it helps others find Nova': 'مجانية، وتساعد الآخرين على اكتشاف Nova',
     '⭐ Star': '⭐ نجمة',
-    // More by Nova
-    'Other apps from the Nova team. Free and open source, like Nova Island.': 'تطبيقات أخرى من فريق Nova، مجانية ومفتوحة المصدر مثل Nova Island.',
-    'Beautiful QR codes, in seconds. Links, PDFs, Wi-Fi, contacts and more.': 'رموز QR جميلة في ثوانٍ: روابط وملفات PDF وشبكات Wi-Fi وجهات اتصال والمزيد.',
-    'Free': 'مجاني',
-    'Open source': 'مفتوح المصدر',
-    'Download': 'تنزيل',
-    'More apps are on the way.': 'المزيد من التطبيقات قادم.',
   };
   // Arabic counts: one, two, 3 to 10, 11 and up
   const count = (n, [one, two, few, many]) => {

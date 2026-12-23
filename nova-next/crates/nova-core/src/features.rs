@@ -23,6 +23,8 @@ pub fn defaults() -> Map<String, Value> {
         ("mediaPill", json!(true)),
         ("mediaTitle", json!(true)),
         ("trackPeek", json!(true)),
+        ("autoMuteAds", json!(false)), // best-effort ad auto-mute (admute.rs): a metadata heuristic, off until asked - it can guess wrong
+        ("artworkBg", json!(false)), // experimental: island background glow from the album-art palette (renderer.js extractPalette), off until asked
         // notifications
         ("kbdToast", json!(true)),
         ("capsToast", json!(true)),

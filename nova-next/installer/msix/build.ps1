@@ -14,7 +14,7 @@ $target = $Target
 $env:CARGO_TARGET_DIR = $target
 
 $version = (Select-String -Path "$next\crates\nova-app\Cargo.toml" -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-Write-Host "Nova Island $version (Store)"
+Write-Host "Astro Island $version (Store)"
 
 Push-Location $next
 cargo build --release -p nova-app

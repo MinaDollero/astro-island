@@ -5,6 +5,7 @@
 //!   toggle | next | prev | seek <sec> | vol <0-1> | mute | bright <0-100>
 //!   | pauseapp <appId> | playapp <appId> | seekapp <appId> <sec>
 //! A line goes out right after a command, so the island sees the effect at once.
+pub mod admute;
 pub mod apps;
 pub mod appwin;
 pub mod audio;
@@ -16,6 +17,7 @@ pub mod media;
 pub mod notify;
 pub mod omni;
 pub mod players;
+pub mod smtc_publish;
 pub mod tabs;
 pub mod taskbar;
 pub mod sysinfo;
@@ -42,6 +44,8 @@ struct State {
     players: players::Players,
     player_shown: bool,
     bright: i64,
+    /// auto-mute ads (admute.rs), off until main says the feature is on
+    admute: admute::AdMute,
 }
 
 fn number(s: &str) -> Option<f64> {
@@ -65,6 +69,12 @@ fn handle(st: &mut State, cmd: &str, emit: &dyn Fn(String)) {
         let apps: Vec<(String, String)> = f.chunks(2).map(|c| (c[0].to_string(), c.get(1).unwrap_or(&"").to_string())).collect();
         let on: Vec<String> = appwin::running(&apps).iter().map(|id| json::quote(id)).collect();
         emit(format!("{{\"running\":[{}]}}", on.join(",")));
+        return;
+    }
+    // auto-mute ads: main sends this at startup and whenever the Settings switch changes;
+    // turning it off restores the browser's volume at once (admute::set_enabled)
+    if cmd == "automute on" || cmd == "automute off" {
+        st.admute.set_enabled(cmd == "automute on");
         return;
     }
     let parts: Vec<&str> = cmd.split(' ').collect();
@@ -104,7 +114,7 @@ fn handle(st: &mut State, cmd: &str, emit: &dyn Fn(String)) {
             }
         }
         _ => {
-            let Some(s) = media::current(st.mgr.as_ref()) else { return };
+            let Some(s) = media::current_other(st.mgr.as_ref()) else { return };
             match parts.as_slice() {
                 ["seek", sec] => {
                     if let Some(sec) = number(sec) {
@@ -147,7 +157,7 @@ pub fn start_every(emit: impl Fn(String) + Send + 'static, tick_ms: u64) -> Send
                 emit("{\"error\":\"smtc-unavailable\"}".into());
             }
             let bright = brightness::get();
-            let mut st = State { mgr, vlc: vlc::Vlc::new(), vlc_shown: false, players: players::Players::new(), player_shown: false, bright };
+            let mut st = State { mgr, vlc: vlc::Vlc::new(), vlc_shown: false, players: players::Players::new(), player_shown: false, bright, admute: admute::AdMute::default() };
             let bright_ok = bright >= 0;
             let mut omni = omni::Omni::new();
             let tabs = tabs::Tabs::spawn();
@@ -167,7 +177,7 @@ pub fn start_every(emit: impl Fn(String) + Send + 'static, tick_ms: u64) -> Send
                             acted = true;
                         }
                         Err(RecvTimeoutError::Timeout) => break,
-                        Err(RecvTimeoutError::Disconnected) => return,
+                        Err(RecvTimeoutError::Disconnected) => { st.admute.set_enabled(false); return; }
                     }
                 }
                 if !acted && Instant::now() < next {
@@ -177,7 +187,8 @@ pub fn start_every(emit: impl Fn(String) + Send + 'static, tick_ms: u64) -> Send
                 tick += 1;
 
                 let mut o = Line::new();
-                let session = media::current(st.mgr.as_ref());
+                let mut admute_fed = false;
+                let session = media::current_other(st.mgr.as_ref());
                 // VLC (no media session): shown while it plays and the session isn't playing,
                 // or paused with no session at all
                 // (1.8.3) a player that was shown and is now paused stays shown until something
@@ -222,6 +233,8 @@ pub fn start_every(emit: impl Fn(String) + Send + 'static, tick_ms: u64) -> Send
                     thumb_ok = true;
                 } else if let Some(s) = session.as_ref() {
                     let i = media::info(s);
+                    admute_fed = true;
+                    st.admute.observe(Some(admute::Meta { app: i.app.clone(), title: i.title.clone(), artist: i.artist.clone(), dur: i.dur, pos: i.pos, playing: i.playing }));
                     o = o.bool("has", true).str("title", &i.title).str("artist", &i.artist).str("album", &i.album).str("app", &i.app).bool("playing", i.playing).num("pos", json::round(i.pos, 2)).num("dur", json::round(i.dur, 2));
                     // browsers publish the thumbnail after the title, so keep retrying for ~10 s
                     let key = format!("{}|{}|{}", i.title, i.artist, i.app);
@@ -246,6 +259,12 @@ pub fn start_every(emit: impl Fn(String) + Send + 'static, tick_ms: u64) -> Send
                     last_key = None;
                 }
 
+                if !admute_fed {
+                    // a local player is shown, or no session: nothing known about the browser,
+                    // so any ad mute is restored rather than held on a guess
+                    st.admute.observe(None);
+                }
+                o = o.bool("adMuted", st.admute.is_muted());
                 if let (Ok(v), Ok(m)) = (audio::volume(), audio::muted()) {
                     o = o.num("vol", json::round(v as f64, 3)).bool("muted", m);
                 }

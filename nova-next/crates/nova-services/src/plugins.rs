@@ -305,7 +305,7 @@ impl Plugins {
             return;
         }
         let get = |url: &str| -> Result<Value, String> {
-            let r = nova_core::http::request("GET", url, "accept: application/json\r\nuser-agent: Nova Island\r\n", None, 15000)?;
+            let r = nova_core::http::request("GET", url, "accept: application/json\r\nuser-agent: Astro Island\r\n", None, 15000)?;
             if !r.ok() {
                 return Err(format!("HTTP {}", r.status));
             }
@@ -404,7 +404,7 @@ impl Plugins {
                 }
                 true
             };
-            let r = nova_core::http::request_progress("GET", entry["url"].as_str().unwrap_or(""), "user-agent: Nova Island\r\n", None, 60000, &mut on)?;
+            let r = nova_core::http::request_progress("GET", entry["url"].as_str().unwrap_or(""), "user-agent: Astro Island\r\n", None, 60000, &mut on)?;
             if !r.ok() {
                 return Err(format!("HTTP {}", r.status));
             }
@@ -439,13 +439,13 @@ impl Plugins {
             return json!({ "ok": false, "error": "This file is too big for a plugin" });
         }
         let Some(bundle) = std::fs::read_to_string(file).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else {
-            return json!({ "ok": false, "error": "This isn't a Nova Island plugin file" });
+            return json!({ "ok": false, "error": "This isn't an Astro Island plugin file" });
         };
         let Some(m) = check_bundle(&bundle) else {
-            return json!({ "ok": false, "error": "This plugin isn't signed by Nova Island, so it can't be installed" });
+            return json!({ "ok": false, "error": "This plugin isn't signed by Astro Island, so it can't be installed" });
         };
         if self.save(&bundle, &m).is_err() {
-            return json!({ "ok": false, "error": "This isn't a Nova Island plugin file" });
+            return json!({ "ok": false, "error": "This isn't an Astro Island plugin file" });
         }
         self.progress(m["id"].as_str().unwrap_or(""), json!({ "pct": 1, "done": true, "name": m["name"] }));
         self.changed();

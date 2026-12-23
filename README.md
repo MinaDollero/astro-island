@@ -1,6 +1,6 @@
 <div align="center">
 
-# Nova Island
+# Astro Island
 
 **A living island for your Windows desktop.**
 
@@ -13,7 +13,7 @@ Your music, apps, files and alerts in one glass capsule at the top of your scree
 [![Support on Ko-fi](https://img.shields.io/badge/Support-Ko--fi-ff5e5b?style=for-the-badge&labelColor=1c1a2e&logo=kofi&logoColor=white)](https://ko-fi.com/binamer)
 [![Join on Telegram](https://img.shields.io/badge/Join-Telegram-2aabee?style=for-the-badge&labelColor=1c1a2e&logo=telegram&logoColor=white)](https://t.me/nova4apps)
 
-![Meet Nova Island](promo/en/01-hero.png)
+![Meet Astro Island](promo/en/01-hero.png)
 
 </div>
 
@@ -56,7 +56,7 @@ Turn on only what you need from one simple settings window. Vertical on the scre
 
 ## Install
 
-1. Download **Nova Island** from [the website](https://nova-tech-kit.github.io/nova-island/), or get it from the [Microsoft Store](https://apps.microsoft.com/detail/9PHV3N1V2H7M).
+1. Download **Astro Island** from [the website](https://nova-tech-kit.github.io/nova-island/), or get it from the [Microsoft Store](https://apps.microsoft.com/detail/9PHV3N1V2H7M).
 2. Run it. With the direct download, Windows may show "Windows protected your PC" because the app is not code-signed yet — choose **More info → Run anyway**. The Store version doesn't show it.
 3. The island appears at the top of your screen. Press **Ctrl + Alt + I** to open it.
 
@@ -64,7 +64,7 @@ Requires Windows 10 or 11 (64-bit).
 
 ## Build from source
 
-Nova Island is written in Rust; the app is in [`nova-next/`](nova-next/). You need Windows 10/11 and
+Astro Island is written in Rust; the app is in [`nova-next/`](nova-next/). You need Windows 10/11 and
 [Rust](https://rustup.rs) (MSVC toolchain):
 
 ```bash
@@ -75,9 +75,9 @@ cargo build --release -p nova-app     # target/release/nova-island.exe
 Everything else (how the pages and the app fit together, tests, the installers) is in
 [nova-next/README.md](nova-next/README.md). Want to help? Read [CONTRIBUTING.md](CONTRIBUTING.md) first.
 
-## Support Nova Island ☕
+## Support Astro Island ☕
 
-Nova Island is free, with no ads and no tracking, and it always will be. If it makes your day a little better, you can buy us a coffee:
+Astro Island is free, with no ads and no tracking, and it always will be. If it makes your day a little better, you can buy us a coffee:
 
 - **Ko-fi** (cards, PayPal): [ko-fi.com/binamer](https://ko-fi.com/binamer)
 - **InstaPay** (Egypt): [Send via InstaPay](https://ipn.eg/S/binamerbm/instapay/38txJO)
@@ -86,10 +86,10 @@ Stars ⭐ and sharing it with a friend help a lot too.
 
 ## License
 
-Nova Island is free software, licensed under the [GNU General Public License v3.0](LICENSE).
+Astro Island is free software, licensed under the [GNU General Public License v3.0](LICENSE).
 
-Copyright © 2026 Nova Island by AmerTech.
+Copyright © 2026 Astro Island by AmerTech.
 
 The Aref Ruqaa font in `nova-next/assets/fonts/` is under the SIL Open Font License — see [OFL.txt](nova-next/assets/fonts/OFL.txt). Psalm audio and the Bible verses shown at each Agpeya hour come from [st-takla.org](https://st-takla.org) (الأنبا تكلا هيمانوت) and are credited where they appear.
 
-The name "Nova Island" and its logo are not covered by the GPL; please use a different name for modified versions.
+The name "Astro Island" and its logo are not covered by the GPL; please use a different name for modified versions.

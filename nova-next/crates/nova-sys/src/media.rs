@@ -43,6 +43,36 @@ pub fn current(mgr: Option<&Manager>) -> Option<Session> {
     mgr?.GetCurrentSession().ok()
 }
 
+/// The current session, but never our own published one (smtc_publish.rs: the Psalms on the
+/// lock screen). Without this the island would show itself as "now playing" - the very thing
+/// disabling WebView2's hardware media keys was for. When ours is the current session, the
+/// next playing one (else any other) is shown instead, so a browser keeps the island.
+pub fn current_other(mgr: Option<&Manager>) -> Option<Session> {
+    let mgr = mgr?;
+    let cur = mgr.GetCurrentSession().ok();
+    if cur.as_ref().is_some_and(|s| !is_own(s)) {
+        return cur;
+    }
+    let sessions = mgr.GetSessions().ok()?;
+    let others: Vec<Session> = (0..sessions.Size().ok()?)
+        .filter_map(|i| sessions.GetAt(i).ok())
+        .filter(|s| !is_own(s))
+        .collect();
+    others.iter().find(|s| playing(s)).cloned().or_else(|| others.into_iter().next())
+}
+
+/// Ours: the album marker smtc_publish sets, or an app id naming this app (unpackaged apps
+/// report their exe path as the id).
+fn is_own(s: &Session) -> bool {
+    let app = s.SourceAppUserModelId().map(|h| h.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if app.contains("nova-island") || app.contains("nova island") || app.contains("astro") {
+        return true;
+    }
+    wait(s.TryGetMediaPropertiesAsync(), 1000)
+        .and_then(|p| p.AlbumTitle().ok())
+        .is_some_and(|a| a.to_string_lossy() == crate::smtc_publish::ALBUM_MARKER)
+}
+
 /// The session of one app (its AppUserModelId), for the mini player hand-off.
 pub fn find(mgr: Option<&Manager>, app_id: &str) -> Option<Session> {
     let sessions = mgr?.GetSessions().ok()?;

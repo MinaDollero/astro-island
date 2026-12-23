@@ -33,9 +33,7 @@ const PATCHES: &[(&str, &str, &str)] = &[
     ("prefs/index.html", "><svg viewBox=\"0 0 24 24\"><path d=\"M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z\"/></svg>Support</a>", "><svg viewBox=\"0 0 24 24\"><path d=\"M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z\"/></svg>About</a>"),
     ("prefs/index.html", "<h1>Connections</h1>", "<h1>Link</h1>"),
     // Astro Island: independent product identity, layered over the upstream pages.
-    ("index.html", "<title>Nova Island</title>", "<title>Astro Island</title>"),
-    ("prefs/index.html", "<title>Nova Island Settings</title>", "<title>Astro Island Control Center</title>"),
-    ("prefs/index.html", "      <b>Nova Island</b>", "      <b>Astro Island</b>"),
+    ("prefs/index.html", "<title>Astro Island Settings</title>", "<title>Astro Island Control Center</title>"),
     // the island's own styles in 1.8 (style-2.css), after 1.7's
     ("index.html", "  <link rel=\"stylesheet\" href=\"style.css\">\n", "  <link rel=\"stylesheet\" href=\"style.css\">\n  <link rel=\"stylesheet\" href=\"style-2.css\">\n  <link rel=\"stylesheet\" href=\"astro-brand.css\">\n"),
     // the Psalms window and the island player's state for it, and opening the app of a
@@ -43,7 +41,7 @@ const PATCHES: &[(&str, &str, &str)] = &[
     (
         "preload.js",
         "  pluginSet: (id, key, value) => ipcRenderer.send('plugin-setting', id, key, value),\n",
-        "  pluginSet: (id, key, value) => ipcRenderer.send('plugin-setting', id, key, value),\n  psalmsOpen: () => ipcRenderer.send('psalms-open'),\n  appNotifyOpen: (id) => ipcRenderer.send('app-notify-open', id),\n  psalmsNow: (s) => ipcRenderer.send('psalms-now', s),\n  psalmsList: () => ipcRenderer.invoke('psalms-list'),\n  psalmsText: (n) => ipcRenderer.invoke('psalms-text', n),\n  psalmsSource: (n) => ipcRenderer.send('psalms-source', n),\n  onPsalmsPlay: on('psalms-play'),\n",
+        "  pluginSet: (id, key, value) => ipcRenderer.send('plugin-setting', id, key, value),\n  psalmsOpen: () => ipcRenderer.send('psalms-open'),\n  appNotifyOpen: (id) => ipcRenderer.send('app-notify-open', id),\n  psalmsNow: (s) => ipcRenderer.send('psalms-now', s),\n  psalmsList: () => ipcRenderer.invoke('psalms-list'),\n  psalmsText: (n) => ipcRenderer.invoke('psalms-text', n),\n  psalmsSource: (n) => ipcRenderer.send('psalms-source', n),\n  onPsalmsPlay: on('psalms-play'),\n  onPsalmsControl: on('psalms-control'),\n",
     ),
     // other apps' notifications on the island, off by default (1.8)
     (
@@ -54,8 +52,8 @@ const PATCHES: &[(&str, &str, &str)] = &[
     // Apps tab: the open apps first (1.8)
     (
         "prefs/index.html",
-        "            <label class=\"row\"><b>New track card</b><input type=\"checkbox\" class=\"sw\" data-feature=\"trackPeek\"></label>\n          </div>\n        </div>\n",
-        "            <label class=\"row\"><b>New track card</b><input type=\"checkbox\" class=\"sw\" data-feature=\"trackPeek\"></label>\n          </div>\n        </div>\n        <div class=\"group\">\n          <h2>Apps</h2>\n          <div class=\"card\">\n            <label class=\"row\"><div class=\"txt\"><b>Open apps first</b><small>Apps with a window open come first in the Apps tab</small></div><input type=\"checkbox\" class=\"sw\" data-feature=\"appsRunningFirst\"></label>\n          </div>\n        </div>\n",
+        "            <label class=\"row\"><b>New track card</b><input type=\"checkbox\" class=\"sw\" data-feature=\"trackPeek\"></label>\n            <label class=\"row\"><div class=\"txt\"><b>Mute ads automatically</b><small>Best-effort: mutes the browser during likely ads. It can guess wrong, muting a real clip or missing an ad</small></div><input type=\"checkbox\" class=\"sw\" data-feature=\"autoMuteAds\"></label>\n            <label class=\"row\"><div class=\"txt\"><b>Artwork background (experimental)</b><small>Tints the island background with colours from the album art</small></div><input type=\"checkbox\" class=\"sw\" data-feature=\"artworkBg\"></label>\n          </div>\n        </div>\n",
+        "            <label class=\"row\"><b>New track card</b><input type=\"checkbox\" class=\"sw\" data-feature=\"trackPeek\"></label>\n            <label class=\"row\"><div class=\"txt\"><b>Mute ads automatically</b><small>Best-effort: mutes the browser during likely ads. It can guess wrong, muting a real clip or missing an ad</small></div><input type=\"checkbox\" class=\"sw\" data-feature=\"autoMuteAds\"></label>\n            <label class=\"row\"><div class=\"txt\"><b>Artwork background (experimental)</b><small>Tints the island background with colours from the album art</small></div><input type=\"checkbox\" class=\"sw\" data-feature=\"artworkBg\"></label>\n          </div>\n        </div>\n        <div class=\"group\">\n          <h2>Apps</h2>\n          <div class=\"card\">\n            <label class=\"row\"><div class=\"txt\"><b>Open apps first</b><small>Apps with a window open come first in the Apps tab</small></div><input type=\"checkbox\" class=\"sw\" data-feature=\"appsRunningFirst\"></label>\n          </div>\n        </div>\n",
     ),
     // Settings: its own 1.8 styles, and Telegram beside Facebook (1.8)
     ("prefs/index.html", "  <link rel=\"stylesheet\" href=\"prefs.css\">
@@ -288,7 +286,7 @@ const PATCHES: &[(&str, &str, &str)] = &[
     // (1.8.7) the taskbar strip on: a Bible-verse card shows over the strip instead of the
     // island (companion cards, with their own HTML, stay the island's)
     ("preload.js", "  copyText: (t) => ipcRenderer.send('copy-text', t),\n", "  copyText: (t) => ipcRenderer.send('copy-text', t),\n  stripCard: (c) => ipcRenderer.send('strip-card', c),\n"),
-    ("views/card.js", "  function show(item) {\n    layer.className", "  function show(item) {\n    if (item.html == null && feat('taskbarStrip') && bridge.stripCard) {\n      bridge.stripCard({ name: item.badge || '', text: item.text, ref: item.ref || '', ms: item.ms || 15000 });\n      return;\n    }\n    layer.className"),
+    ("views/card.js", "  function show(item) {\n    // a new card replaces", "  function show(item) {\n    if (item.html == null && feat('taskbarStrip') && bridge.stripCard) {\n      bridge.stripCard({ name: item.badge || '', text: item.text, ref: item.ref || '', ms: item.ms || 15000 });\n      return;\n    }\n    // a new card replaces"),
     // (1.8.7) simpler Settings: the companion page goes (its features stay on, see nova-core
     // features.rs FIXED_ON); the water reminder moves to Alerts & Privacy, before Privacy
     ("prefs/index.html", r##"      <a href="#companion" data-page="companion"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/></svg>Companion</a>
@@ -379,6 +377,7 @@ const PATCHES: &[(&str, &str, &str)] = &[
     ("preload.js", r##"  network: () => ipcRenderer.invoke('net-get'),
 "##, r##"  network: () => ipcRenderer.invoke('net-get'),
   verse: () => ipcRenderer.invoke('verse-get'),
+  verseChapter: (req) => ipcRenderer.invoke('verse-chapter', req),
   verseSource: (url) => ipcRenderer.send('verse-source', url),
   verseSchedule: () => ipcRenderer.invoke('verse-schedule-get'),
   onVerseSchedule: on('verse-schedule'),

@@ -503,6 +503,13 @@ impl Core {
             if !self.active && !self.clickable {
                 self.update_line();
             }
+            // The browser maximized/restored/moved: the anchor's place against the
+            // work area changed even when the island is open (active), where
+            // update_line is gated off. Re-lay out now instead of waiting for a
+            // focus/hover event; relayout forces the anchor to the page again.
+            if self.drag.is_none() {
+                self.relayout();
+            }
         }
     }
 

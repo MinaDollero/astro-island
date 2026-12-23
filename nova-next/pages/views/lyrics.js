@@ -15,9 +15,18 @@
 //
 // Fetching follows the track whether or not the overlay is open - the strip is always on show
 // in the expanded media tab, so the lyrics are fetched on load and on every track change
-// (never with no track; the backend caches, so a repeat track is cheap). One fetch per track:
+// (never with no track; the backend caches 50 tracks on disk for a week, so a repeat track is
+// instant). The backend asks LRCLIB first, then Genius, and answers within ~7 s worst
+// case, usually under a second; the watchdog below only fires if that contract breaks.
+// One fetch per track:
 // a sequence guard drops stale answers, and a fetch that did not know the duration is retried
-// once when it becomes known. A single 250 ms timer runs always: follow() is a key compare
+// once when it becomes known. The language switch is instant from memory when the variant
+// is already fetched; clicked while a fetch is in flight it is remembered (pendingLang) and
+// applied the moment the answer lands, with a جارٍ التحميل indicator meanwhile - it used to
+// be silently dropped (result was null during the fetch, and the duration retry discarded
+// the shown lyrics back to "loading"), which read as a hang: click, nothing, then the
+// default language appeared seconds later. A refetch now keeps the current language on
+// show until the new answer arrives. A single 250 ms timer runs always: follow() is a key compare
 // and tick() a scan of the line times, and slots are only re-rendered when the current line
 // changes, so the idle cost is negligible next to the island's own frame loop.
 
@@ -91,7 +100,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = LyricsWind
   strip.className = 'ly-strip';
   strip.innerHTML = `
     <div class="ly-strip-head">
-      <span class="ly-strip-label" lang="ar">الكلمات</span>${langSwitch}
+      <span class="ly-strip-label" lang="ar">الكلمات</span>
+      <span class="ly-loading" dir="rtl" lang="ar" hidden>جارٍ التحميل…</span>${langSwitch}
     </div>${windowHtml}`;
   body.append(strip);
 
@@ -100,7 +110,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = LyricsWind
   panel.hidden = true;
   panel.innerHTML = `
     <div class="ly-head">
-      <span class="ly-title" dir="auto"></span>${langSwitch}
+      <span class="ly-title" dir="auto"></span>
+      <span class="ly-loading" dir="rtl" lang="ar" hidden>جارٍ التحميل…</span>${langSwitch}
       <button class="mini-btn ly-close" type="button" aria-label="Close lyrics">${ICON_X}</button>
     </div>${windowHtml}
     <a class="ly-src" href="#" dir="auto" hidden></a>`;
@@ -114,6 +125,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = LyricsWind
     msgEl: root.querySelector('.ly-msg'),
   }));
   const srcEl = panel.querySelector('.ly-src');
+  const loadingEls = [...view.querySelectorAll('.ly-loading')];
   const titleEl = panel.querySelector('.ly-title');
   const langBtns = [...view.querySelectorAll('.ly-lang button')]; // strip + overlay switches
 
@@ -127,6 +139,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = LyricsWind
   let viewLang = 'ar'; // language on show; default is the song's own
   let lines = []; // active variant lines [{t, text}]
   let current = -2; // current index in `lines` (-1 = before the first)
+  let pendingLang = null; // language clicked while a fetch was in flight
+  let fetching = false;
 
   const track = () => {
     const m = state.media || {};
@@ -149,10 +163,12 @@ if (typeof module !== 'undefined' && module.exports) module.exports = LyricsWind
   // behind it. The dimmed side stays selectable so "no translation" is said plainly in the
   // view, not hidden behind a dead button.
   function syncLangBtns() {
+    const wanted = pendingLang || viewLang;
     langBtns.forEach((b) => {
-      b.classList.toggle('on', b.dataset.lang === viewLang);
-      b.classList.toggle('none', !variantFor(b.dataset.lang));
+      b.classList.toggle('on', b.dataset.lang === wanted);
+      b.classList.toggle('none', !fetching && !variantFor(b.dataset.lang));
     });
+    loadingEls.forEach((el) => { el.hidden = !fetching; });
   }
 
   function showMsg(kind) {
@@ -195,14 +211,19 @@ if (typeof module !== 'undefined' && module.exports) module.exports = LyricsWind
   }
 
   function showResult(r) {
+    fetching = false;
     if (!r || r.status !== 'ok' || !Array.isArray(r.lines) || !r.lines.length) {
       result = null;
+      pendingLang = null;
       showMsg(r?.status);
       return;
     }
     result = r;
-    // Automatic choice is the default: the song's own language.
-    setLang(r.lang === 'en' ? 'en' : 'ar');
+    // A language clicked during the fetch wins; otherwise the automatic
+    // choice is the default: the song's own language.
+    const want = pendingLang;
+    pendingLang = null;
+    setLang(want || (r.lang === 'en' ? 'en' : 'ar'));
   }
 
   function fetchLyrics(tr) {
@@ -210,11 +231,21 @@ if (typeof module !== 'undefined' && module.exports) module.exports = LyricsWind
     key = `${tr.title}|${tr.artist}`;
     keyDur = tr.dur;
     titleEl.textContent = tr.artist ? `${tr.title} · ${tr.artist}` : tr.title;
-    result = null;
-    showMsg('loading');
+    fetching = true;
+    // Keep whatever is on show (the duration retry refetches the same track;
+    // blanking it to "loading" and dropping switch clicks was the hang).
+    // Only a first fetch with nothing held shows the loading message.
+    if (!result) showMsg('loading'); else syncLangBtns();
+    // Watchdog: backend deadline is ~7 s; never sit on "loading" past 9 s.
+    const watchdog = setTimeout(() => {
+      if (mine === seq) { fetching = false; pendingLang = null; if (!result) showMsg('not-found'); else syncLangBtns(); }
+    }, 9000);
     bridge.lyrics({ title: tr.title, artist: tr.artist, dur: tr.dur })
-      .then((r) => { if (mine === seq) showResult(r); })
-      .catch(() => { if (mine === seq) showMsg('not-found'); });
+      .then((r) => { clearTimeout(watchdog); if (mine === seq) showResult(r); })
+      .catch(() => {
+        clearTimeout(watchdog);
+        if (mine === seq) { fetching = false; pendingLang = null; if (!result) showMsg('not-found'); else syncLangBtns(); }
+      });
   }
 
   function placeStrip(hasTrack) {
@@ -233,13 +264,15 @@ if (typeof module !== 'undefined' && module.exports) module.exports = LyricsWind
         seq++; // an answer landing after the track ended is dropped
         key = null;
         result = null;
+        fetching = false;
+        pendingLang = null;
         titleEl.textContent = '';
         showMsg('no-track');
       }
       return;
     }
     const k = `${tr.title}|${tr.artist}`;
-    if (k !== key) { retried = false; fetchLyrics(tr); }
+    if (k !== key) { retried = false; result = null; pendingLang = null; fetchLyrics(tr); }
     else if (!keyDur && tr.dur > 0 && !retried) { retried = true; fetchLyrics(tr); }
   }
 
@@ -252,6 +285,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = LyricsWind
     // Long lines shrink a step instead of pushing the window around;
     // CSS clamps overlay slots to two lines, strip slots to one.
     el.classList.toggle('long', !!line && line.text.length > 64);
+    el.classList.toggle('xlong', !!line && line.text.length > 110);
     const seekable = !!line && typeof line.t === 'number';
     el.classList.toggle('seekable', seekable);
     el.title = seekable ? fmt(line.t) : '';
@@ -263,8 +297,31 @@ if (typeof module !== 'undefined' && module.exports) module.exports = LyricsWind
     } : null;
   }
 
+  // Wrapped long lines grow the strip, and the island with it (inline --h,
+  // capped inside the 320px window; rect reporting reads the real box, and
+  // --y is clamped so the grown island stays on screen). Cleared back to
+  // the stylesheet height when the lines are short again.
+  function fitStrip() {
+    const island = document.getElementById('island');
+    if (!island) return;
+    const grown = island.classList.contains('expanded') && island.classList.contains('tab-media');
+    if (!grown) { view.classList.remove('ly-grown'); island.style.removeProperty('--h'); return; }
+    const extra = Math.max(0, strip.scrollHeight - 88);
+    view.classList.toggle('ly-grown', extra > 0);
+    if (!extra) { island.style.removeProperty('--h'); return; }
+    // cap from the current window height (320 CSS px at any zoom), measured
+    // now rather than assumed, so a resize settles the panel immediately
+    const cap = Math.max(300, window.innerHeight - 8);
+    const h = Math.min(cap, 300 + extra);
+    island.style.setProperty('--h', `${h}px`);
+    const y = parseFloat(island.style.getPropertyValue('--y')) || 0;
+    const maxY = window.innerHeight - 4;
+    if (y + h > maxY) island.style.setProperty('--y', `${Math.max(0, maxY - h)}px`);
+  }
+
+  window.addEventListener('resize', () => { fitStrip(); });
   function tick(force) {
-    if (!lines.length) return;
+    if (!lines.length) { fitStrip(); return; }
     const i = LyricsWindow.currentAt(lines, mediaPos());
     if (i === current && !force) return;
     const moved = i !== current;
@@ -280,6 +337,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = LyricsWind
         s.windowEl.classList.add('step');
       }
     }
+    fitStrip();
   }
 
   function setOpen(on) {
@@ -292,7 +350,14 @@ if (typeof module !== 'undefined' && module.exports) module.exports = LyricsWind
 
   btn.addEventListener('click', () => setOpen(!open));
   panel.querySelector('.ly-close').addEventListener('click', () => setOpen(false));
-  langBtns.forEach((b) => b.addEventListener('click', () => { if (result) setLang(b.dataset.lang); }));
+  langBtns.forEach((b) => b.addEventListener('click', () => {
+    if (result && !fetching) { setLang(b.dataset.lang); return; }
+    // Fetch in flight (or none held yet): remember the choice, show the
+    // loading indicator, keep the current language on show. Applied in
+    // showResult; bounded by the fetch watchdog, never a freeze.
+    pendingLang = b.dataset.lang;
+    syncLangBtns();
+  }));
   srcEl.addEventListener('click', (e) => {
     e.preventDefault();
     if (srcEl.dataset.url) bridge.lyricsSource?.(srcEl.dataset.url);

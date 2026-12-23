@@ -1,4 +1,4 @@
-# Contributing to Nova Island
+# Contributing to Astro Island
 
 Thank you for helping. Please read this first, so your work lands in the app people use.
 

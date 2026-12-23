@@ -60,6 +60,7 @@ const WM_SHOW_ISLAND: u32 = WM_APP + 9; // Nova was started again: show the isla
 const TIMER_CURSOR: usize = 1;
 const TIMER_DRAG: usize = 2;
 const TIMER_CAPTURE: usize = 3;
+const TIMER_LAYOUT: usize = 4; // coalesced relayout after size/pos/display changes
 const WM_WTSSESSION_CHANGE: u32 = 0x02B1;
 const HOTKEY_TOGGLE: i32 = 1;
 
@@ -121,6 +122,8 @@ pub struct App {
     pub tasks_win: Option<prefs::Prefs>,
     /// The island's psalm: {n, title, playing}, for the Psalms window.
     pub psalms_now: Value,
+    /// The Psalms published as a Windows media session (lock screen), made on first play.
+    pub smtc: Option<nova_sys::smtc_publish::Publisher>,
     clip_seq: Option<u64>,
 }
 
@@ -222,11 +225,11 @@ fn fail(e: &str) {
         return;
     }
     let webview = e.to_ascii_lowercase().contains("webview");
-    let hint = if webview { "\n\nNova Island needs Microsoft Edge WebView2 Runtime. Install it from https://go.microsoft.com/fwlink/p/?LinkId=2124703 and open Nova Island again." } else { "" };
+    let hint = if webview { "\n\nAstro Island needs Microsoft Edge WebView2 Runtime. Install it from https://go.microsoft.com/fwlink/p/?LinkId=2124703 and open Astro Island again." } else { "" };
     let log = nova_core::log::path().map(|p| p.display().to_string()).unwrap_or_default();
-    let text = format!("Nova Island couldn't start.\n\n{e}{hint}\n\nDetails are in {log}");
+    let text = format!("Astro Island couldn't start.\n\n{e}{hint}\n\nDetails are in {log}");
     unsafe {
-        MessageBoxW(None, &HSTRING::from(text), windows::core::w!("Nova Island"), MB_OK | MB_ICONERROR | MB_TOPMOST);
+        MessageBoxW(None, &HSTRING::from(text), windows::core::w!("Astro Island"), MB_OK | MB_ICONERROR | MB_TOPMOST);
     }
 }
 
@@ -320,6 +323,13 @@ pub fn after_change(a: &Rc<RefCell<App>>) {
     }
 }
 
+/// Coalesce a burst of size/pos/display messages into one relayout ~40 ms later.
+fn schedule_layout(hwnd: HWND) {
+    unsafe {
+        SetTimer(Some(hwnd), TIMER_LAYOUT, 40, None);
+    }
+}
+
 fn schedule_cursor(hwnd: HWND, ms: u32) {
     unsafe {
         SetTimer(Some(hwnd), TIMER_CURSOR, ms, None);
@@ -355,9 +365,26 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                         }
                     }
                 }
+                // own resize (zoom, display scale): re-lay out at the new size at once,
+                // not on the next focus/hover (coalesced; see TIMER_LAYOUT)
+                schedule_layout(h);
                 if m == WM_LATER_SIZE {
                     return LRESULT(0);
                 }
+            }
+            // The window moved/resized under us (maximize/restore of the browser beneath
+            // changes the work area and the anchor's meaning; our own SetWindowPos lands
+            // here too). Z-order-only changes (keep_on_top) are skipped via the flags.
+            WM_WINDOWPOSCHANGED => {
+                let pos = &*(l.0 as *const WINDOWPOS);
+                if pos.flags.0 & (SWP_NOMOVE.0 | SWP_NOSIZE.0) != (SWP_NOMOVE.0 | SWP_NOSIZE.0) {
+                    schedule_layout(h);
+                }
+            }
+            WM_SETTINGCHANGE | WM_ACTIVATEAPP => {
+                // work area / taskbar auto-hide changed, or the app came to the front:
+                // same relayout activation used to trigger by accident
+                schedule_layout(h);
             }
             WM_TIMER => {
                 if let Some(a) = app() {
@@ -375,6 +402,14 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                     } else if w.0 == TIMER_CAPTURE {
                         let _ = KillTimer(Some(h), TIMER_CAPTURE);
                         capture_tick(&a, h);
+                    } else if w.0 == TIMER_LAYOUT {
+                        let _ = KillTimer(Some(h), TIMER_LAYOUT);
+                        // force the anchor out again even if it reads the same: the page
+                        // may be holding a position measured against the old window size
+                        match a.try_borrow_mut() {
+                            Ok(mut s) => s.core.relayout(),
+                            Err(_) => schedule_layout(h),
+                        }
                     } else if w.0 == TIMER_DRAG {
                         a.borrow_mut().core.follow_cursor();
                     }
@@ -440,7 +475,7 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             WM_DISPLAYCHANGE | WM_DPICHANGED | WM_LATER_LAYOUT => {
                 if let Some(a) = app() {
                     match a.try_borrow_mut() {
-                        Ok(mut s) => s.core.layout(),
+                        Ok(mut s) => s.core.relayout(),
                         // moved onto a display with another scale while the app was busy
                         Err(_) => {
                             let _ = PostMessageW(Some(h), WM_LATER_LAYOUT, WPARAM(0), LPARAM(0));
@@ -559,6 +594,9 @@ pub fn features_changed(a: &Rc<RefCell<App>>, before: &Value) {
             nova_sys::notify::request();
         }
         s.app_notify.set_enabled(now["appNotify"] == true);
+    }
+    if now["autoMuteAds"] != before["autoMuteAds"] {
+        let _ = s.sys.send(if now["autoMuteAds"] == true { "automute on".into() } else { "automute off".into() });
     }
     if now["autoUpdate"] != before["autoUpdate"] {
         s.updater.set_enabled(now["autoUpdate"] == true);
@@ -735,7 +773,7 @@ fn run() -> Result<(), String> {
                     restart_self("the running copy didn't answer");
                 }
             },
-            None => return Err("another copy of Nova Island is running but has no island window. End \"Nova Island\" in Task Manager and open it again.".into()),
+            None => return Err("another copy of Astro Island is running but has no island window. End \"Nova Island\" in Task Manager and open it again.".into()),
         }
         return Ok(());
     }
@@ -786,6 +824,10 @@ fn run() -> Result<(), String> {
         }
     });
 
+    // auto-mute ads starts as the feature says (off by default); features_changed keeps it in step
+    if features.bool("autoMuteAds") {
+        let _ = sys.send("automute on".into());
+    }
     // the services, on their own threads, talking to the page through the bus
     let (bus, bus_rx) = bus::Bus::new(hwnd);
     let shared_features = Arc::new(Mutex::new(features.get()));
@@ -840,7 +882,7 @@ fn run() -> Result<(), String> {
     let tasks = nova_services::tasks::Tasks::new(ctx.clone());
     let app_notify = nova_services::appnotify::AppNotify::new(ctx.clone());
     let shots = nova_services::screenshot::Screenshots::new(ctx.clone(), shelf.clone());
-    let app_rc = Rc::new(RefCell::new(App { core: core::Core::new(win, send, Store::new(dir.clone()), features), glass: glass::Glass::new(), env: None, page: None, sys, sys_lines: line_rx, bus, bus_rx, shared_features, system, prayer, network, privacy, apps, shelf, downloads, news, calendar, plugins, shots, updater, app_notify, prefs: None, psalms: None, tasks_win: None, tasks, psalms_now: serde_json::json!({}), clip_seq: None }));
+    let app_rc = Rc::new(RefCell::new(App { core: core::Core::new(win, send, Store::new(dir.clone()), features), glass: glass::Glass::new(), env: None, page: None, sys, sys_lines: line_rx, bus, bus_rx, shared_features, system, prayer, network, privacy, apps, shelf, downloads, news, calendar, plugins, shots, updater, app_notify, prefs: None, psalms: None, tasks_win: None, tasks, psalms_now: serde_json::json!({}), smtc: None, clip_seq: None }));
     APP.with(|a| *a.borrow_mut() = Some(app_rc.clone()));
 
     // HardwareMediaKeyHandling off, like nova.js: the island's own audio (the Psalms)
@@ -978,7 +1020,7 @@ fn run() -> Result<(), String> {
             // tests: a sample notification from an app (by its AppUserModelId), to see the look
             if let Some(id) = arg("--fake-notify") {
                 let bus = s.bus.clone();
-                let text = arg("--fake-text").unwrap_or_else(|| "Test message from Nova Island".into());
+                let text = arg("--fake-text").unwrap_or_else(|| "Test message from Astro Island".into());
                 let title = arg("--fake-title").unwrap_or_else(|| "Ahmed".into());
                 std::thread::spawn(move || {
                     let (icon, rgb) = nova_sys::icons::start_icon(&id, 44).map(|(i, c)| (json!(i), json!(c))).unwrap_or((json!(""), json!(null)));
@@ -1151,7 +1193,7 @@ pub fn report(a: &Rc<RefCell<App>>) -> String {
     let (total, _) = nova_sys::sysinfo::memory();
     let installed = startup::installed();
     nova_core::log::report(
-        &format!("Nova Island {} ({})", env!("CARGO_PKG_VERSION"), if installed { "installed" } else { "dev" }),
+        &format!("Astro Island {} ({})", env!("CARGO_PKG_VERSION"), if installed { "installed" } else { "dev" }),
         &format!("WebView2 {wv}"),
         &format!("Windows {}.{}.{} · x64 · {} GB", v.dwMajorVersion, v.dwMinorVersion, v.dwBuildNumber, (total / 1e9).round()),
         &[

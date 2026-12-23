@@ -14,7 +14,7 @@
     Publisher="CN=8BA7D487-B6B1-48CC-A9BE-EAC4A654C421"
     Version="{VERSION}.0" />
   <Properties>
-    <DisplayName>Nova Island</DisplayName>
+    <DisplayName>Astro Island</DisplayName>
     <PublisherDisplayName>AmerTech</PublisherDisplayName>
     <Description>A living island for your Windows desktop</Description>
     <Logo>assets\StoreLogo.png</Logo>
@@ -34,7 +34,7 @@
     <Application Id="NovaIsland" Executable="app\Nova Island.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
        BackgroundColor="transparent"
-       DisplayName="Nova Island"
+       DisplayName="Astro Island"
        Square150x150Logo="assets\Square150x150Logo.png"
        Square44x44Logo="assets\Square44x44Logo.png"
        Description="A living island for your Windows desktop">
@@ -42,7 +42,7 @@
       </uap:VisualElements>
       <Extensions>
         <desktop:Extension Category="windows.startupTask" Executable="app\Nova Island.exe" EntryPoint="Windows.FullTrustApplication">
-          <desktop:StartupTask TaskId="SlackStartup" Enabled="true" DisplayName="Nova Island" />
+          <desktop:StartupTask TaskId="SlackStartup" Enabled="true" DisplayName="Astro Island" />
         </desktop:Extension>
       </Extensions>
     </Application>

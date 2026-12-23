@@ -40,6 +40,7 @@
 .clip-full.pinned [data-act="pin"] svg { fill: currentColor; }
 .clip-full.copied [data-act="copy"] { color: var(--green); }
 .clip-full-text {
+  cursor: pointer;
   flex: 1; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.45;
   color: var(--text-1); padding: 2px 4px 2px 2px; user-select: text; -webkit-user-select: text;
 }
@@ -221,28 +222,36 @@ body[data-theme="nody"] #net-ping[data-grade="bad"], body[data-theme="nody"] #i-
 .ly-lang button.on { background: rgba(var(--accent-rgb), .28); color: #fff; }
 .ly-lang button.none:not(.on) { opacity: .45; }
 .ly-window {
-  flex: 1; min-height: 0; display: grid; grid-template-rows: 1fr 1.25fr 1fr;
-  align-items: center; padding: 2px 6px;
+  flex: 1; min-height: 0; display: grid; grid-template-rows: auto auto auto;
+  align-content: center; align-items: center; padding: 2px 6px; row-gap: 2px;
 }
+.ly-loading { flex: none; font-size: 11px; color: var(--text-3); }
 .ly-window[hidden] { display: none; }
 .ly-window.step .ly-slot { animation: ly-step .38s ease; }
 @keyframes ly-step { from { opacity: 0; transform: translateY(7px); } }
+/* No clamp, no ellipsis: a verse wraps at word boundaries (RTL included)
+   to as many lines as it needs; long/xlong tiers step the font down so a
+   120+ char Arabic line fits the window in full. overflow-wrap only breaks
+   a single word longer than the slot, as a last resort. */
 .ly-slot {
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
-  overflow: hidden; padding: 4px 10px; border-radius: 12px; text-align: center;
+  padding: 4px 10px; border-radius: 12px; text-align: center;
   font-size: 14.5px; line-height: 1.55; color: var(--text-1); opacity: .45;
-  overflow-wrap: break-word;
+  overflow-wrap: break-word; word-break: normal; white-space: normal;
 }
 .ly-slot[dir="rtl"] { font-size: 15.5px; }
-.ly-slot.long { font-size: 12.5px; }
+.ly-slot.long { font-size: 12.5px; line-height: 1.45; }
 .ly-slot.long[dir="rtl"] { font-size: 13.5px; }
+.ly-slot.xlong { font-size: 11.5px; line-height: 1.4; }
+.ly-slot.xlong[dir="rtl"] { font-size: 12px; }
 .ly-cur {
   font-size: 17px; font-weight: 700; color: #fff; opacity: 1;
   background: rgba(var(--accent-rgb), .20);
 }
 .ly-cur[dir="rtl"] { font-size: 18px; }
-.ly-cur.long { font-size: 14.5px; }
+.ly-cur.long { font-size: 14.5px; line-height: 1.45; }
 .ly-cur.long[dir="rtl"] { font-size: 15.5px; }
+.ly-cur.xlong { font-size: 12.5px; line-height: 1.4; }
+.ly-cur.xlong[dir="rtl"] { font-size: 13px; }
 .ly-slot.empty { background: none; }
 .ly-slot.seekable { cursor: pointer; }
 .ly-slot.seekable:hover { background: rgba(255, 255, 255, .08); }
@@ -269,7 +278,7 @@ body[data-theme="nody"] #net-ping[data-grade="bad"], body[data-theme="nody"] #i-
 #v-media > .media, #v-media > .empty { min-height: 0; }
 #v-media .media { align-items: flex-start; }
 .ly-strip {
-  flex: none; height: 88px; overflow: hidden;
+  flex: none; min-height: 88px; overflow: hidden;
   display: flex; flex-direction: column; gap: 2px; padding: 5px 10px;
   border-radius: 14px; background: var(--fill-1);
   box-shadow: inset 0 0 0 .5px var(--card-stroke);
@@ -279,11 +288,11 @@ body[data-theme="nody"] #net-ping[data-grade="bad"], body[data-theme="nody"] #i-
 .ly-strip .ly-lang { padding: 1px; }
 .ly-strip .ly-lang button { padding: 1px 8px; font-size: 10.5px; line-height: 1.3; }
 .ly-strip .ly-window {
-  flex: none; height: 58px; padding: 0 2px;
-  grid-template-rows: 17px 23px 17px; row-gap: .5px;
+  flex: none; min-height: 58px; padding: 0 2px;
+  grid-template-rows: auto auto auto; row-gap: .5px; align-content: center;
 }
 .ly-strip .ly-slot {
-  -webkit-line-clamp: 1; padding: 0 8px; border-radius: 8px;
+  padding: 0 8px; border-radius: 8px;
   font-size: 12px; line-height: 1.3;
 }
 .ly-strip .ly-slot[dir="rtl"] { font-size: 12.5px; }
@@ -293,11 +302,23 @@ body[data-theme="nody"] #net-ping[data-grade="bad"], body[data-theme="nody"] #i-
 .ly-strip .ly-cur[dir="rtl"] { font-size: 15.5px; }
 .ly-strip .ly-cur.long { font-size: 12.5px; }
 .ly-strip .ly-cur.long[dir="rtl"] { font-size: 13.5px; }
+.ly-strip .ly-slot.xlong { font-size: 10.5px; line-height: 1.3; }
+.ly-strip .ly-slot.xlong[dir="rtl"] { font-size: 11px; }
+.ly-strip .ly-cur.xlong { font-size: 11.5px; line-height: 1.3; }
+.ly-strip .ly-cur.xlong[dir="rtl"] { font-size: 12px; }
 /* one compact line in the same reserved box for loading / not-found / instrumental /
    no-track / no-translation */
+/* Wrapped long lines: strip grows, island grows to the window cap, and the
+   media column compresses (gaps, transport, subtitle) so a 120-char Arabic
+   verse reads in full in the strip: window ~104px (cur 3 lines + outer 2+2)
+   + head/padding 30 = strip ~134, i.e. +46 over reserved; island +12 to
+   312, view slack ~7, compression ~40. Overlay needs none of this. */
+#v-media.ly-grown .m-body { gap: 5px; }
+#v-media.ly-grown .ctl { width: 36px; height: 36px; }
+#v-media.ly-grown .ctl.play { width: 40px; height: 40px; }
+#v-media.ly-grown .m-text .sub { display: none; }
 .ly-strip .ly-msg {
   flex: 1; min-height: 0; padding: 0 6px; font-size: 12.5px;
-  white-space: nowrap; overflow: hidden;
 }
 
 /* Psalms text (views/psalms.js): the verses beside the controls, the recited one highlighted
@@ -373,3 +394,43 @@ body[data-theme="nody"] #net-ping[data-grade="bad"], body[data-theme="nody"] #i-
 .rm-action:hover { background: rgba(var(--rm-rgb), .22); }
 .l-reminder.verse .rm-ref[data-url] { cursor: pointer; }
 .l-reminder.verse .rm-ref[data-url]:hover { color: rgb(var(--rm-rgb)); text-decoration: underline; }
+
+/* passage reader (views/verse.js): the chapter inside the verse card, verse marked */
+#verse-reader {
+  position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column;
+  padding: 12px 22px 12px; gap: 8px; border-radius: 30px;
+  background: linear-gradient(160deg, rgba(16, 18, 28, .94), rgba(10, 11, 18, .96));
+  box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .12);
+}
+#verse-reader[hidden] { display: none; }
+.vr-head { flex: none; display: flex; align-items: center; gap: 10px; min-height: 24px; }
+.vr-title { flex: 1; min-width: 0; font-size: 14px; font-weight: 650; color: rgb(var(--rm-rgb));
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vr-body { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 4px; scrollbar-width: thin; }
+.vr-body::-webkit-scrollbar { width: 5px; }
+.vr-body::-webkit-scrollbar-thumb { background: var(--fill-2); border-radius: 3px; }
+.vr-verse { margin: 0 0 6px; padding: 3px 8px; border-radius: 10px; text-align: justify;
+  font-family: "Sakkal Majalla", "Traditional Arabic", "Segoe UI", sans-serif;
+  font-size: 17px; line-height: 1.75; color: var(--text-1); opacity: .82; }
+.vr-verse sup { font-size: 10px; color: rgb(var(--rm-rgb)); margin-left: 4px; }
+.vr-verse.vr-now { background: rgba(var(--rm-rgb), .18); opacity: 1; font-weight: 650; color: #fff; }
+.vr-msg { height: 100%; display: grid; place-items: center; text-align: center; padding: 12px;
+  font-size: 14px; color: var(--text-2); }
+.vr-spin { display: inline-block; width: 14px; height: 14px; margin-left: 8px; vertical-align: -2px;
+  border-radius: 50%; border: 2px solid rgba(var(--rm-rgb), .3); border-top-color: rgb(var(--rm-rgb));
+  animation: vr-spin .8s linear infinite; }
+@keyframes vr-spin { to { transform: rotate(360deg); } }
+.vr-foot { flex: none; display: flex; align-items: center; gap: 10px; font-size: 11.5px; color: var(--text-3); }
+.vr-src { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vr-ext { flex: none; font: inherit; color: var(--text-3); cursor: pointer; padding: 2px 4px; }
+.vr-ext:hover { color: rgb(var(--rm-rgb)); text-decoration: underline; }
+
+/* experimental artwork background (artworkBg): palette glow at the edges,
+   above the tint/scrim, below the accent glow and all content (z 4).
+   Two layers crossfade on track change; centre stays near-clear for text. */
+.artbg {
+  position: absolute; inset: 0; z-index: 2; opacity: 0; pointer-events: none;
+  transition: opacity .6s var(--ease-out);
+}
+.artbg.on { opacity: 1; }
+body.no-anim .artbg { transition: none; }

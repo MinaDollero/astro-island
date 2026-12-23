@@ -18,7 +18,7 @@ pub const ID_TOGGLE: u32 = 5;
 pub const ID_SETTINGS: u32 = 6;
 pub const ID_QUIT: u32 = 7;
 
-/// Adds the tray icon (icon file from the embedded app icon), tooltip "Nova Island".
+/// Adds the tray icon (icon file from the embedded app icon), tooltip "Astro Island".
 pub fn add(hwnd: HWND) {
     let path = std::env::temp_dir().join("nova-island-tray.ico");
     if let Some((bytes, _)) = nova_web_assets_icon() {
@@ -46,7 +46,7 @@ pub fn add(hwnd: HWND) {
         if let Some(i) = icon {
             nid.hIcon = i;
         }
-        let tip: Vec<u16> = "Nova Island".encode_utf16().collect();
+        let tip: Vec<u16> = "Astro Island".encode_utf16().collect();
         nid.szTip[..tip.len()].copy_from_slice(&tip);
         let _ = Shell_NotifyIconW(NIM_ADD, &nid);
     }
@@ -132,7 +132,7 @@ pub fn popup(_hwnd: HWND, s: &MenuState) -> u32 {
             menu,
             MF_STRING | MF_GRAYED,
             0,
-            &HSTRING::from("Nova Island"),
+            &HSTRING::from("Astro Island"),
         );
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         let _ = AppendMenuW(

@@ -1,32 +1,48 @@
-//! Synced song lyrics, fetched from public lyrics sources in a fixed order:
-//!   1. Megalobiz  (synced LRC, strong Arabic catalogue)
-//!   2. SyncLRC    (synced LRC in the search response)
-//!   3. arablyrics (Arabic text only; paired with timing from a timed source)
-//!   4. LRCLIB     (synced or plain)
-//!   5. Genius     (text only, last resort; paired with LRCLIB timing if it aligns)
+//! Synced song lyrics from two sources, in order:
+//!   1. LRCLIB (syncedLyrics timing when present, plainLyrics otherwise;
+//!      search fallback when the exact get misses over spelling)
+//!   2. Genius (text only; paired onto LRCLIB timing when the line counts
+//!      align, otherwise proportional across the duration)
 //!
-//! The order is sequential on purpose: a synced hit ends the search, so no later
-//! source is called and nobody's rate budget is spent for nothing. Text without
-//! timing (arablyrics, Genius) is paired onto timing from a source that matched
-//! the same track only when the line counts line up (within max(3, 20%)); when
-//! they don't, the text scrolls proportionally across the duration instead of
-//! being misaligned line by line. Arabic text is preferred over a transliterated
-//! SyncLRC result for an Arabic track, again only when the counts align.
+//! (v13: the other four sources were removed at the user's request.
+//! Arabic coverage is thinner for it - see the release note - but the
+//! matching below is unchanged: hamza/alef/ة/ى variants
+//! fold together, transliteration variants (Tamally/Tamali, Ma'ak/Maak)
+//! compare equal, feat./remix/live/remaster suffixes are stripped, LRCLIB
+//! search retries title-only for an Arabic-script artist, and a small
+//! alias table maps famous Arabic artists to their Latin spellings so a
+//! same-title cover by somebody else does not win. Duration guards stay:
+//! a wrong lyric is still worse than none.)
+//!
+//! Untimed text (LRCLIB plain, Genius) scrolls proportionally across the
+//! duration. Those times are estimates, and the attribution says so
+//! (مزامنة تقريبية): the centre line of the three-line window is where the
+//! estimate puts the track, not a claim that line is being sung now.
+//! `synced` in the payload is true only for real timed lines.
 //!
 //! Everything here blocks: `fetch` does network I/O through nova_core::http
-//! (WinHTTP, 8 s timeout per request) and may sleep in the per-source throttle.
-//! Call it from a worker thread (the router's `later` pattern), never the UI
-//! thread, so playback never waits on lyrics.
+//! (WinHTTP, 4 s timeout per request) and may sleep in the per-source
+//! throttle. Call it from a worker thread (the router's `later` pattern),
+//! never the UI thread, so playback never waits on lyrics. LRCLIB runs
+//! first; Genius is spawned only once LRCLIB has resolved without a usable
+//! timed hit (or with a transliterated timed hit for an Arabic track, where
+//! Genius may hold the Arabic text to pair onto that timing), so its
+//! requests are not spent when LRCLIB already won. Worst case is bounded:
+//! the race gives up at 5.5 s and the translation search at 1.5 s after
+//! that, so `fetch` returns within ~7 s even if both sources hang (loser
+//! threads are detached and their answers dropped). A cache hit is
+//! immediate.
 //!
-//! Rate limits: each source gets a minimum interval between calls (2.2 s, under
-//! the 30/min anonymous limits; arablyrics 1 s, it is a plain web site). A 429
-//! arms a fixed 60 s cooldown for that source, during which it is skipped
-//! entirely and the next source serves. nova_core::http does not expose
-//! response headers, so a server's Retry-After cannot be read here; the fixed
-//! cooldown is the honest substitute until http grows a headers field.
+//! Rate limits: each source gets a 2.2 s minimum interval between calls. A
+//! 429 arms a fixed 60 s cooldown for that source, during which it is
+//! skipped entirely. nova_core::http does not expose response headers, so
+//! a server's Retry-After cannot be read here; the fixed cooldown is the
+//! honest substitute until http grows a headers field.
 //!
-//! Results are cached in memory only (last 5 tracks), keyed by normalised
-//! title|artist. Nothing is written to disk.
+//! Results are cached in memory (last 50 tracks) and on disk
+//! (lyrics-cache.json in the data folder, 7-day TTL, same cap), keyed by
+//! normalised title|artist. The disk format is versioned (v2): entries
+//! cached from the removed sources are dropped on load, not served.
 
 use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};
@@ -34,16 +50,21 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-const TIMEOUT_MS: i32 = 8000;
-const CACHE_CAP: usize = 5;
+const TIMEOUT_MS: i32 = 4000;
+const CACHE_CAP: usize = 50;
+const CACHE_TTL_SECS: i64 = 7 * 24 * 3600;
+/// Disk-cache format version. v1 entries may hold lyrics from sources that
+/// no longer exist; they are dropped on load.
+const CACHE_VERSION: i64 = 2;
+/// Race deadline; after this the best answer so far wins.
+const RACE_DEADLINE: Duration = Duration::from_millis(5500);
+/// How long a plain/proportional answer waits for Genius to beat it.
+const PLAIN_GRACE: Duration = Duration::from_millis(1500);
+/// Translation search budget after the original is ready, so the language
+/// switch never delays the first line by more than this.
+const TRANSLATION_BUDGET: Duration = Duration::from_millis(1500);
 const COOLDOWN: Duration = Duration::from_secs(60);
 
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
-
-/// Lyrics for one track as JSON for the page:
-/// `{ status, synced, lines: [{t, text}], attribution, url, source, lang,
 ///    kind: "original", translation: null | { lines, attribution, url,
 ///    source, lang, kind: "published-translation", synced } }`
 /// lang is the song's language ("ar" | "en" | "other"); translation is a
@@ -56,9 +77,9 @@ const COOLDOWN: Duration = Duration::from_secs(60);
 /// - lines[].t: seconds from track start, or null when the duration is
 ///   unknown and no timed source matched (the UI then just lists the lines).
 ///   Proportional lines carry estimated times spread across the duration.
-/// - attribution: Arabic credit line for the view; url: the lyric's own page
-///   when the source has one ("" otherwise); source: machine name of the
-///   text source ("megalobiz" | "synclrc" | "arablyrics" | "lrclib" | "genius").
+/// - attribution: Arabic credit line for the view (proportional timing is
+///   labelled مزامنة تقريبية there); url: the lyric's own page when the
+///   source has one ("" otherwise); source: "lrclib" | "genius".
 ///
 /// Blocking (network + throttle sleeps): worker thread only.
 pub fn fetch(title: &str, artist: &str, dur_secs: f64) -> Value {
@@ -85,181 +106,213 @@ pub fn fetch(title: &str, artist: &str, dur_secs: f64) -> Value {
     out
 }
 
-fn fetch_inner(title: &str, artist: &str, dur: f64) -> Value {
-    let arabic_track = has_arabic(title) || has_arabic(artist);
+// ---------------------------------------------------------------------------
 
-    // 1. Megalobiz synced.
-    if let Some(hit) = megalobiz(title, artist, dur) {
-        return hit;
+// ---------------------------------------------------------------------------
+// LRCLIB first, Genius second
+// ---------------------------------------------------------------------------
+
+enum Cand {
+    Lrc(Option<TimedHit>),
+    Genius(Option<TextHit>),
+}
+
+#[derive(Default)]
+struct Race {
+    lrc: Option<Option<TimedHit>>,
+    genius: Option<Option<TextHit>>,
+    genius_spawned: bool,
+}
+
+impl Race {
+    fn all_resolved(&self) -> bool {
+        self.lrc.is_some() && (!self.genius_spawned || self.genius.is_some())
     }
-
-    // arablyrics is fetched at most once, and only for Arabic tracks with a
-    // known artist (its URLs are per-artist). `arab` is None = not tried yet,
-    // Some(None) = tried and missed.
-    let mut arab: Option<Option<TextHit>> = None;
-    let arab_text = |arab: &mut Option<Option<TextHit>>| -> Option<TextHit> {
-        if arab.is_none() {
-            *arab = Some(if arabic_track && !artist.is_empty() {
-                arablyrics(title, artist)
-            } else {
-                None
-            });
+    fn instrumental(&self) -> bool {
+        matches!(&self.lrc, Some(Some(t)) if t.instrumental)
+    }
+    /// LRCLIB resolved and Genius is worth spawning: no timed hit, or a
+    /// transliterated timed hit for an Arabic track (Genius may hold the
+    /// Arabic text to pair onto that timing).
+    fn genius_worth_it(&self, arabic_track: bool) -> bool {
+        match &self.lrc {
+            None => false,
+            Some(None) => true,
+            Some(Some(hit)) => {
+                hit.timed.is_empty()
+                    || (arabic_track && !hit.timed.iter().any(|l| has_arabic(&l.text)))
+            }
         }
-        arab.clone().flatten()
-    };
+    }
+}
 
-    // 2. SyncLRC.
-    let sync = synclrc(title, artist, dur);
-    let mut instrumental = false;
-    let mut sync_plain: Option<Vec<String>> = None;
-    if let Some(s) = sync {
-        instrumental = s.instrumental;
-        if !s.timed.is_empty() {
-            // Arabic track but the timed text is transliteration: prefer the
-            // Arabic text on this timing when the line counts align.
-            let timed_has_arabic = s.timed.iter().any(|l| has_arabic(&l.text));
-            if arabic_track && !timed_has_arabic {
-                if let Some(a) = arab_text(&mut arab) {
-                    if let Some(lines) = pair(&a.lines, &s.timed) {
-                        return result(
-                            "ok",
-                            true,
-                            lines,
-                            "الكلمات من arablyrics • التوقيت من SyncLRC",
-                            &a.url,
-                            "arablyrics",
-                        );
+/// Best answer available so far, with a quality rank and whether a
+/// still-pending Genius could beat it. Every candidate here already
+/// passed its source's match thresholds.
+fn best_so_far(r: &Race, arabic_track: bool, dur: f64) -> Option<(Value, u8, bool)> {
+    let lrc = r.lrc.as_ref().and_then(|a| a.as_ref());
+    let genius = r.genius.as_ref().and_then(|a| a.as_ref());
+    let genius_pending = r.genius_spawned && r.genius.is_none();
+    let lrc_timed: &[Line] = lrc.map(|l| l.timed.as_slice()).unwrap_or(&[]);
+
+    if !lrc_timed.is_empty() {
+        // Arabic text from Genius onto LRCLIB's timing beats a
+        // transliterated LRCLIB text for an Arabic track.
+        if arabic_track && !lrc_timed.iter().any(|l| has_arabic(&l.text)) {
+            if let Some(g) = genius {
+                if g.lines.iter().any(|l| has_arabic(l)) {
+                    if let Some(lines) = pair(&g.lines, lrc_timed) {
+                        return Some((
+                            result(
+                                "ok",
+                                true,
+                                lines,
+                                "الكلمات من Genius • التوقيت من LRCLIB",
+                                &g.url,
+                                "genius",
+                            ),
+                            86,
+                            false,
+                        ));
                     }
                 }
             }
-            return result(
-                "ok",
-                true,
-                s.timed,
-                "الكلمات والتوقيت من SyncLRC",
-                "",
-                "synclrc",
-            );
-        }
-        sync_plain = s.plain;
-    }
-
-    // 4 (fetched before 3 is settled, because arablyrics text wants its
-    // timing): LRCLIB. The source *priority* is unchanged - arablyrics text
-    // still outranks LRCLIB text below.
-    let lrc = lrclib(title, artist, dur);
-    let (lrc_timed, lrc_plain) = match &lrc {
-        Some(l) => {
-            instrumental = instrumental || l.instrumental;
-            (l.timed.clone(), l.plain.clone())
-        }
-        None => (Vec::new(), None),
-    };
-
-    // 3. arablyrics text, paired with LRCLIB timing or proportional.
-    if let Some(a) = arab_text(&mut arab) {
-        if let Some(lines) = pair(&a.lines, &lrc_timed) {
-            return result(
-                "ok",
-                true,
-                lines,
-                "الكلمات من arablyrics • التوقيت من LRCLIB",
-                &a.url,
-                "arablyrics",
-            );
-        }
-        return result(
-            "ok",
-            false,
-            proportional(&a.lines, dur),
-            "الكلمات من arablyrics",
-            &a.url,
-            "arablyrics",
-        );
-    }
-
-    // SyncLRC plain text outranks LRCLIB/Genius text; pair it with LRCLIB
-    // timing when that aligns.
-    if let Some(plain) = sync_plain {
-        if let Some(lines) = pair(&plain, &lrc_timed) {
-            return result(
-                "ok",
-                true,
-                lines,
-                "الكلمات من SyncLRC • التوقيت من LRCLIB",
-                "",
-                "synclrc",
-            );
-        }
-        if lrc_timed.is_empty() {
-            return result(
-                "ok",
-                false,
-                proportional(&plain, dur),
-                "الكلمات من SyncLRC",
-                "",
-                "synclrc",
-            );
-        }
-        // LRCLIB timing exists but the counts don't align: fall through to
-        // LRCLIB's own synced text rather than misaligning SyncLRC's.
-    }
-
-    // 4/5. LRCLIB, with Genius text paired onto its timing when that aligns
-    // (Genius text is usually cleaner; its timing does not exist). Genius is
-    // only called when there is LRCLIB timing to pair with or nothing else.
-    if !lrc_timed.is_empty() || lrc_plain.is_none() {
-        if let Some(g) = genius(title, artist) {
-            if let Some(lines) = pair(&g.lines, &lrc_timed) {
-                return result(
+            return Some((
+                result(
                     "ok",
                     true,
-                    lines,
-                    "الكلمات من Genius • التوقيت من LRCLIB",
-                    &g.url,
-                    "genius",
-                );
-            }
-            if lrc_timed.is_empty() && lrc_plain.is_none() {
-                return result(
-                    "ok",
-                    false,
-                    proportional(&g.lines, dur),
-                    "الكلمات من Genius",
-                    &g.url,
-                    "genius",
-                );
-            }
+                    lrc_timed.to_vec(),
+                    "الكلمات والتوقيت من LRCLIB",
+                    "",
+                    "lrclib",
+                ),
+                85,
+                genius_pending,
+            ));
         }
-    }
-    if !lrc_timed.is_empty() {
-        return result(
-            "ok",
-            true,
-            lrc_timed,
-            "الكلمات والتوقيت من LRCLIB",
-            "",
-            "lrclib",
-        );
-    }
-    if let Some(plain) = lrc_plain {
-        return result(
-            "ok",
+        return Some((
+            result(
+                "ok",
+                true,
+                lrc_timed.to_vec(),
+                "الكلمات والتوقيت من LRCLIB",
+                "",
+                "lrclib",
+            ),
+            85,
             false,
-            proportional(&plain, dur),
-            "الكلمات من LRCLIB",
-            "",
-            "lrclib",
-        );
+        ));
     }
-
-    if instrumental {
-        return result("instrumental", false, Vec::new(), "", "", "");
+    // No timed hit: plain/proportional answers. LRCLIB outranks Genius
+    // (it is first in the order), but a Genius answer that lands first is
+    // shown rather than waiting out a hang - PLAIN_GRACE bounds the wait.
+    if let Some(plain) = lrc.and_then(|l| l.plain.as_ref()) {
+        return Some((
+            result(
+                "ok",
+                false,
+                proportional(plain, dur),
+                "الكلمات من LRCLIB • مزامنة تقريبية",
+                "",
+                "lrclib",
+            ),
+            60,
+            false,
+        ));
     }
-    result("not-found", false, Vec::new(), "", "", "")
+    if let Some(g) = genius {
+        return Some((
+            result(
+                "ok",
+                false,
+                proportional(&g.lines, dur),
+                "الكلمات من Genius • مزامنة تقريبية",
+                &g.url,
+                "genius",
+            ),
+            55,
+            r.lrc.is_none(),
+        ));
+    }
+    None
 }
 
-// ---------------------------------------------------------------------------
+/// Pure race decision, unit-tested: stop when everything resolved, the
+/// deadline hit, a synced hit has nothing higher pending, or a plain
+/// answer has waited PLAIN_GRACE for the other source.
+fn race_decide(
+    best_rank: Option<u8>,
+    higher_pending: bool,
+    since_first_any: Option<Duration>,
+    all_resolved: bool,
+    deadline_hit: bool,
+) -> bool {
+    if all_resolved || deadline_hit {
+        return true;
+    }
+    match best_rank {
+        None => false,
+        Some(rank) if rank >= 85 => !higher_pending,
+        Some(_) => !higher_pending || since_first_any.map_or(false, |d| d >= PLAIN_GRACE),
+    }
+}
+
+fn fetch_inner(title: &str, artist: &str, dur: f64) -> Value {
+    let arabic_track = has_arabic(title) || has_arabic(artist);
+    let (tx, rx) = std::sync::mpsc::channel::<Cand>();
+    {
+        let (tx, t, a) = (tx.clone(), title.to_string(), artist.to_string());
+        std::thread::spawn(move || {
+            let _ = tx.send(Cand::Lrc(lrclib(&t, &a, dur)));
+        });
+    }
+    let start = Instant::now();
+    let mut race = Race::default();
+    let mut first_any: Option<Instant> = None;
+    loop {
+        let best = best_so_far(&race, arabic_track, dur);
+        if best.is_some() {
+            first_any.get_or_insert_with(Instant::now);
+        }
+        if !race.genius_spawned && race.genius_worth_it(arabic_track) {
+            race.genius_spawned = true;
+            let (tx, t, a) = (tx.clone(), title.to_string(), artist.to_string());
+            std::thread::spawn(move || {
+                let _ = tx.send(Cand::Genius(genius(&t, &a)));
+            });
+        }
+        let deadline_hit = start.elapsed() >= RACE_DEADLINE;
+        if race_decide(
+            best.as_ref().map(|(_, rank, _)| *rank),
+            best.as_ref().map_or(false, |(_, _, higher)| *higher),
+            first_any.map(|t| t.elapsed()),
+            race.all_resolved(),
+            deadline_hit,
+        ) {
+            if let Some((value, _, _)) = best {
+                return value;
+            }
+            if race.instrumental() {
+                return result("instrumental", false, Vec::new(), "", "", "");
+            }
+            return result("not-found", false, Vec::new(), "", "", "");
+        }
+        let mut wait = RACE_DEADLINE.saturating_sub(start.elapsed());
+        if let Some(t) = first_any {
+            wait = wait.min(
+                PLAIN_GRACE
+                    .saturating_sub(t.elapsed())
+                    .max(Duration::from_millis(1)),
+            );
+        }
+        match rx.recv_timeout(wait.max(Duration::from_millis(1))) {
+            Ok(Cand::Lrc(v)) => race.lrc = Some(v),
+            Ok(Cand::Genius(v)) => race.genius = Some(v),
+            Err(_) => {} // timeout: loop re-decides (grace/deadline)
+        }
+    }
+}
+
 // Result / line types
 // ---------------------------------------------------------------------------
 
@@ -347,31 +400,101 @@ fn pair(text: &[String], timed: &[Line]) -> Option<Vec<Line>> {
 }
 
 // ---------------------------------------------------------------------------
-// Cache (in memory, last few tracks)
+// Cache (memory + disk, last 50 tracks, 7-day TTL)
 // ---------------------------------------------------------------------------
 
-fn cache() -> &'static Mutex<VecDeque<(String, Value)>> {
-    static CACHE: OnceLock<Mutex<VecDeque<(String, Value)>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(VecDeque::new()))
+type CacheEntry = (String, Value, i64); // key, payload, unix seconds stored
+
+fn cache() -> &'static Mutex<VecDeque<CacheEntry>> {
+    static CACHE: OnceLock<Mutex<VecDeque<CacheEntry>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(disk_cache_load()))
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn cache_fresh(at: i64, now: i64) -> bool {
+    at > 0 && now >= at && now - at < CACHE_TTL_SECS
+}
+
+/// lyrics-cache.json in the data folder:
+/// {v: CACHE_VERSION, entries:[[key, at, payload], ...]}. A file without
+/// the current version (entries may hold lyrics from removed sources), and
+/// corrupt/stale entries, are dropped, never fatal.
+fn disk_cache_load() -> VecDeque<CacheEntry> {
+    let store = nova_core::settings::Store::new(nova_core::settings::dir());
+    let Some(v) = store.load("lyrics-cache.json") else {
+        return VecDeque::new();
+    };
+    if v.get("v").and_then(Value::as_i64) != Some(CACHE_VERSION) {
+        return VecDeque::new();
+    }
+    let now = now_secs();
+    let mut out: VecDeque<CacheEntry> = VecDeque::new();
+    if let Some(entries) = v.get("entries").and_then(Value::as_array) {
+        for e in entries {
+            let (Some(key), Some(at), Some(payload)) = (
+                e.get(0).and_then(Value::as_str),
+                e.get(1).and_then(Value::as_i64),
+                e.get(2),
+            ) else {
+                continue;
+            };
+            if cache_fresh(at, now)
+                && (payload["status"] == "ok" || payload["status"] == "instrumental")
+            {
+                out.retain(|(k, _, _)| k != key);
+                out.push_back((key.to_string(), payload.clone(), at));
+            }
+        }
+    }
+    while out.len() > CACHE_CAP {
+        out.pop_front();
+    }
+    out
+}
+
+fn disk_cache_save(entries: &VecDeque<CacheEntry>) {
+    let store = nova_core::settings::Store::new(nova_core::settings::dir());
+    let v = json!({
+        "v": CACHE_VERSION,
+        "entries": entries.iter().map(|(k, payload, at)| json!([k, at, payload])).collect::<Vec<_>>()
+    });
+    let _ = store.save("lyrics-cache.json", &v);
 }
 
 fn cache_get(key: &str) -> Option<Value> {
     let mut c = cache().lock().unwrap_or_else(|e| e.into_inner());
-    let pos = c.iter().position(|(k, _)| k == key)?;
+    let pos = c.iter().position(|(k, _, _)| k == key)?;
     let entry = c.remove(pos)?;
+    if !cache_fresh(entry.2, now_secs()) {
+        return None; // stale: dropped, caller refetches
+    }
     let value = entry.1.clone();
     c.push_back(entry); // most-recently-used at the back
     Some(value)
 }
 
 fn cache_put(key: String, value: Value) {
-    let mut c = cache().lock().unwrap_or_else(|e| e.into_inner());
-    c.retain(|(k, _)| k != &key);
-    c.push_back((key, value));
-    while c.len() > CACHE_CAP {
-        c.pop_front();
-    }
+    let snapshot = {
+        let mut c = cache().lock().unwrap_or_else(|e| e.into_inner());
+        c.retain(|(k, _, _)| k != &key);
+        c.push_back((key, value, now_secs()));
+        while c.len() > CACHE_CAP {
+            c.pop_front();
+        }
+        c.clone()
+    };
+    disk_cache_save(&snapshot);
 }
+
+// ---------------------------------------------------------------------------
+// Throttling + HTTP
+// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Throttling + HTTP
@@ -379,27 +502,18 @@ fn cache_put(key: String, value: Value) {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Source {
-    Megalobiz,
-    SyncLrc,
-    ArabLyrics,
     LrcLib,
     Genius,
 }
 
 impl Source {
     fn interval(self) -> Duration {
-        match self {
-            Source::ArabLyrics => Duration::from_millis(1000),
-            _ => Duration::from_millis(2200),
-        }
+        Duration::from_millis(2200)
     }
     fn ua(self) -> &'static str {
-        // Descriptive, per-source, as Megalobiz asks; the others get the same
-        // courtesy. Genius is scraped with a browser UA or it answers 403.
+        // Descriptive for LRCLIB; Genius is scraped with a browser UA or
+        // it answers 403.
         match self {
-            Source::Megalobiz => "User-Agent: AstroIsland/1.0 (desktop lyrics; +https://megalobiz.com)\r\n",
-            Source::SyncLrc => "User-Agent: AstroIsland/1.0 (desktop lyrics; +https://api.synclrc.dev)\r\n",
-            Source::ArabLyrics => "User-Agent: AstroIsland/1.0 (desktop lyrics; +https://arablyrics.com)\r\n",
             Source::LrcLib => "User-Agent: AstroIsland/1.0 (desktop lyrics; +https://lrclib.net)\r\n",
             Source::Genius => {
                 "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36\r\n"
@@ -414,17 +528,21 @@ struct Gate {
     cooldown_until: Option<Instant>,
 }
 
-fn gates() -> &'static Mutex<[Gate; 5]> {
-    static GATES: OnceLock<Mutex<[Gate; 5]>> = OnceLock::new();
-    GATES.get_or_init(|| Mutex::new(Default::default()))
+fn gates() -> &'static [Mutex<Gate>; 2] {
+    // One lock per source, held across the throttle sleep so two worker
+    // threads cannot both slip through the same interval.
+    static GATES: OnceLock<[Mutex<Gate>; 2]> = OnceLock::new();
+    GATES.get_or_init(|| std::array::from_fn(|_| Mutex::new(Gate::default())))
 }
 
 /// Wait out this source's minimum interval; false when it is in a 429
 /// cooldown and must be skipped. The lock is held across the sleep so two
 /// worker threads cannot both slip through the same interval.
 fn gate(source: Source) -> bool {
-    let mut g = gates().lock().unwrap_or_else(|e| e.into_inner());
-    let gate = &mut g[source as usize];
+    let mut g = gates()[source as usize]
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let gate = &mut *g;
     let now = Instant::now();
     if let Some(until) = gate.cooldown_until {
         if now < until {
@@ -443,20 +561,44 @@ fn gate(source: Source) -> bool {
 }
 
 fn arm_cooldown(source: Source) {
-    let mut g = gates().lock().unwrap_or_else(|e| e.into_inner());
-    g[source as usize].cooldown_until = Some(Instant::now() + COOLDOWN);
+    let mut g = gates()[source as usize]
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    g.cooldown_until = Some(Instant::now() + COOLDOWN);
+}
+
+/// How long a call to this source would wait in its gate right now
+/// (cooldown counts as effectively forever). Lets the translation race skip
+/// a source whose throttle wait alone would blow its budget.
+fn gate_wait(source: Source) -> Duration {
+    let g = gates()[source as usize]
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(until) = g.cooldown_until {
+        if Instant::now() < until {
+            return Duration::from_secs(3600);
+        }
+    }
+    match g.last {
+        Some(last) => source.interval().saturating_sub(last.elapsed()),
+        None => Duration::ZERO,
+    }
 }
 
 /// One GET through the gate, body capped. None on cooldown, 429 (which arms
 /// the cooldown), any non-2xx, timeout, or an over-cap body: every source
 /// treats all of those the same way, as a miss.
 fn http_get(source: Source, url: &str, cap: usize) -> Option<String> {
+    http_get_timeout(source, url, cap, TIMEOUT_MS)
+}
+
+fn http_get_timeout(source: Source, url: &str, cap: usize, timeout_ms: i32) -> Option<String> {
     if !gate(source) {
         return None;
     }
     let headers = format!("{}Accept: */*\r\n", source.ua());
     let resp =
-        nova_core::http::request_progress("GET", url, &headers, None, TIMEOUT_MS, &mut |got, _| {
+        nova_core::http::request_progress("GET", url, &headers, None, timeout_ms, &mut |got, _| {
             got <= cap
         })
         .ok()?;
@@ -479,255 +621,13 @@ fn enc(s: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// 1. Megalobiz
-// ---------------------------------------------------------------------------
-
-fn megalobiz(title: &str, artist: &str, dur: f64) -> Option<Value> {
-    let mut url = format!(
-        "https://api.megalobiz.com/api/public/v1/search?title={}&artist={}",
-        enc(title),
-        enc(artist)
-    );
-    if dur > 0.0 {
-        url.push_str(&format!("&duration={}", dur.round() as i64));
-    }
-    let body = http_json(Source::Megalobiz, &url)?;
-    let results = body.get("results")?.as_array()?;
-
-    // Results are not sorted by duration match, and an Arabic search can
-    // return other songs by the same artist at score 0.5: accept only above
-    // threshold, then best score, then smallest duration difference.
-    let want_title = normalise(title);
-    let mut best: Option<(f64, f64, String, String)> = None; // score, diff, lrc_url, page url
-    for r in results {
-        let score = r.get("score").and_then(Value::as_f64).unwrap_or(0.0);
-        let diff = r
-            .get("duration_diff")
-            .and_then(Value::as_f64)
-            .or_else(|| {
-                r.get("duration")
-                    .and_then(Value::as_f64)
-                    .map(|d| (d - dur).abs())
-            })
-            .unwrap_or(f64::MAX);
-        let exact_title = r
-            .get("title")
-            .and_then(Value::as_str)
-            .map(normalise)
-            .as_deref()
-            == Some(&want_title);
-        let accepted = if dur > 0.0 {
-            diff <= 3.0 && score >= if exact_title { 0.5 } else { 0.6 }
-        } else {
-            score >= if exact_title { 0.8 } else { 0.85 }
-        };
-        if !accepted {
-            continue;
-        }
-        let Some(lrc_url) = r
-            .get("lrc_url")
-            .and_then(Value::as_str)
-            .filter(|u| u.starts_with("https://"))
-        else {
-            continue;
-        };
-        let page_url = r
-            .get("url")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let better = match &best {
-            None => true,
-            Some((bs, bd, _, _)) => score > *bs || (score == *bs && diff < *bd),
-        };
-        if better {
-            best = Some((score, diff, lrc_url.to_string(), page_url));
-        }
-    }
-    let (_, _, lrc_url, page_url) = best?;
-    let lrc = http_get(Source::Megalobiz, &lrc_url, 1_000_000)?;
-    let lines = parse_lrc(&lrc);
-    if lines.is_empty() {
-        return None;
-    }
-    Some(result(
-        "ok",
-        true,
-        lines,
-        "الكلمات والتوقيت من Megalobiz",
-        &page_url,
-        "megalobiz",
-    ))
-}
-
-// ---------------------------------------------------------------------------
-// 2. SyncLRC
-// ---------------------------------------------------------------------------
-
-fn synclrc(title: &str, artist: &str, dur: f64) -> Option<TimedHit> {
-    let q = if artist.is_empty() {
-        title.to_string()
-    } else {
-        format!("{artist} {title}")
-    };
-    let url = format!(
-        "https://api.synclrc.dev/search?q={}&limit=5&offset=0",
-        enc(&q)
-    );
-    let body = http_json(Source::SyncLrc, &url)?;
-    let results = body.get("results")?.as_array()?;
-
-    let mut best: Option<(f64, f64, &Value)> = None; // title similarity, duration diff, row
-    for r in results {
-        // track is often "Artist - Title"; compare against both forms.
-        let track = r.get("track").and_then(Value::as_str).unwrap_or("");
-        let bare = track.rsplit_once(" - ").map(|(_, t)| t).unwrap_or(track);
-        let sim = similarity(title, track).max(similarity(title, bare));
-        let row_dur = r.get("duration").and_then(Value::as_f64).unwrap_or(0.0);
-        let diff = if dur > 0.0 && row_dur > 0.0 {
-            (row_dur - dur).abs()
-        } else {
-            f64::MAX
-        };
-        let accepted = if dur > 0.0 && row_dur > 0.0 {
-            diff <= 3.0 && sim >= 0.6
-        } else {
-            sim >= 0.85
-        };
-        if !accepted {
-            continue;
-        }
-        // Artist check only within one script: عمرو دياب vs "Amr Diab" shares
-        // no tokens and must not reject the right song.
-        let row_artist = r.get("artist").and_then(Value::as_str).unwrap_or("");
-        if !artist.is_empty()
-            && !row_artist.is_empty()
-            && has_arabic(artist) == has_arabic(row_artist)
-            && similarity(artist, row_artist) < 0.4
-        {
-            continue;
-        }
-        let better = match &best {
-            None => true,
-            Some((bs, bd, _)) => sim > *bs || (sim == *bs && diff < *bd),
-        };
-        if better {
-            best = Some((sim, diff, r));
-        }
-    }
-    let (_, _, row) = best?;
-    let lyrics = row.get("lyrics");
-    let timed = lyrics
-        .and_then(|l| l.get("synced"))
-        .and_then(Value::as_str)
-        .map(parse_lrc)
-        .unwrap_or_default();
-    let plain = lyrics
-        .and_then(|l| l.get("plain"))
-        .and_then(Value::as_str)
-        .map(plain_lines)
-        .filter(|l| !l.is_empty());
-    Some(TimedHit {
-        timed,
-        plain,
-        instrumental: row
-            .get("instrumental")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-    })
-}
-
-// ---------------------------------------------------------------------------
-// 3. arablyrics.com (Arabic text; deterministic URLs, no search endpoint)
-// ---------------------------------------------------------------------------
-
-fn arablyrics(title: &str, artist: &str) -> Option<TextHit> {
-    let artist_slug = slugify(artist);
-    let title_slug = slugify(title);
-    if artist_slug.is_empty() || title_slug.is_empty() {
-        return None;
-    }
-    let direct = format!(
-        "https://arablyrics.com/artist/{}/{}/",
-        enc(&artist_slug),
-        enc(&title_slug)
-    );
-    if let Some(html) = http_get(Source::ArabLyrics, &direct, 600_000) {
-        if let Some(lines) = parse_arablyrics_page(&html) {
-            return Some(TextHit { lines, url: direct });
-        }
-    }
-    // Slug spelling differs (hamza/ة/ي variants): read the artist page and
-    // match its song links by folded title slug.
-    let artist_url = format!("https://arablyrics.com/artist/{}/", enc(&artist_slug));
-    let html = http_get(Source::ArabLyrics, &artist_url, 600_000)?;
-    let want = fold(&title_slug.replace('-', " "));
-    let mut contains: Option<String> = None;
-    for href in hrefs(&html) {
-        // /artist/{artist}/{title}/
-        let parts: Vec<&str> = href.trim_matches('/').split('/').collect();
-        if parts.len() != 3 || parts[0] != "artist" {
-            continue;
-        }
-        let song_slug = percent_decode(parts[2]);
-        let folded = fold(&song_slug.replace('-', " "));
-        if folded == want {
-            let url = format!("https://arablyrics.com{href}");
-            let page = http_get(Source::ArabLyrics, &url, 600_000)?;
-            let lines = parse_arablyrics_page(&page)?;
-            return Some(TextHit { lines, url });
-        }
-        if contains.is_none()
-            && (folded.contains(&want) || want.contains(&folded))
-            && !folded.is_empty()
-        {
-            contains = Some(href);
-        }
-    }
-    let href = contains?;
-    let url = format!("https://arablyrics.com{href}");
-    let page = http_get(Source::ArabLyrics, &url, 600_000)?;
-    let lines = parse_arablyrics_page(&page)?;
-    Some(TextHit { lines, url })
-}
-
-/// The `<div class="lyrics">` text, or None when the markup is not what we
-/// expect (no such div, under two lines, or no Arabic): fail soft to the
-/// next source rather than showing something wrong.
-fn parse_arablyrics_page(html: &str) -> Option<Vec<String>> {
-    let inner = div_inner(html, "lyrics")?;
-    let lines: Vec<String> = html_to_lines(&inner)
-        .into_iter()
-        .filter(|l| !is_credit_line(l))
-        .collect();
-    if lines.len() < 2 || !lines.iter().any(|l| has_arabic(l)) {
-        return None;
-    }
-    Some(lines)
-}
-
-fn is_credit_line(line: &str) -> bool {
-    let l = line.trim();
-    [
-        "كلمات:",
-        "كلمات :",
-        "ألحان:",
-        "الحان:",
-        "توزيع:",
-        "غناء:",
-        "الشاعر:",
-        "الملحن:",
-        "arablyrics",
-    ]
-    .iter()
-    .any(|p| l.starts_with(p))
-}
-
-// ---------------------------------------------------------------------------
-// 4. LRCLIB
+// 1. LRCLIB
 // ---------------------------------------------------------------------------
 
 fn lrclib(title: &str, artist: &str, dur: f64) -> Option<TimedHit> {
+    // Exact get first; then search (artist+title, then title-only), which
+    // finds rows the exact get misses over spelling: أهواك is in LRCLIB
+    // under "Abdel Haleem Hafiz", unreachable by an Arabic-script get.
     let mut url = format!(
         "https://lrclib.net/api/get?artist_name={}&track_name={}",
         enc(artist),
@@ -736,7 +636,17 @@ fn lrclib(title: &str, artist: &str, dur: f64) -> Option<TimedHit> {
     if dur > 0.0 {
         url.push_str(&format!("&duration={}", dur.round() as i64));
     }
-    let body = http_json(Source::LrcLib, &url)?;
+    if let Some(body) = http_json(Source::LrcLib, &url) {
+        if let Some(hit) = lrclib_hit(&body) {
+            return Some(hit);
+        }
+    }
+    // One search fallback: title-only when the artist is Arabic-script
+    // (artist_name in Arabic matches nothing there), else artist+title.
+    lrclib_search(title, artist, dur, has_arabic(artist))
+}
+
+fn lrclib_hit(body: &Value) -> Option<TimedHit> {
     let timed = body
         .get("syncedLyrics")
         .and_then(Value::as_str)
@@ -763,8 +673,57 @@ fn lrclib(title: &str, artist: &str, dur: f64) -> Option<TimedHit> {
     })
 }
 
+fn lrclib_search(title: &str, artist: &str, dur: f64, title_only: bool) -> Option<TimedHit> {
+    let mut url = format!("https://lrclib.net/api/search?track_name={}", enc(title));
+    if !title_only && !artist.is_empty() {
+        url.push_str(&format!("&artist_name={}", enc(artist)));
+    }
+    let body = http_json(Source::LrcLib, &url)?;
+    let rows = body.as_array()?;
+    let mut best: Option<(f64, bool, f64, &Value)> = None;
+    for r in rows {
+        let track = r.get("trackName").and_then(Value::as_str).unwrap_or("");
+        let bare = track.rsplit_once(" - ").map(|(_, t)| t).unwrap_or(track);
+        // "تملي معاك (Tamally Maak)" style rows: compare the part before a
+        // bracket too.
+        let unbracketed = bare.split(['(', '[']).next().unwrap_or(bare);
+        let sim = similarity(title, track)
+            .max(similarity(title, bare))
+            .max(similarity(title, unbracketed));
+        if sim < 0.8 {
+            continue;
+        }
+        let row_artist = r.get("artistName").and_then(Value::as_str).unwrap_or("");
+        let agrees = artist_agrees(artist, row_artist);
+        if agrees == Some(false) {
+            continue;
+        }
+        let row_dur = r.get("duration").and_then(Value::as_f64).unwrap_or(0.0);
+        let diff = if dur > 0.0 && row_dur > 0.0 {
+            (row_dur - dur).abs()
+        } else {
+            f64::MAX
+        };
+        if dur > 0.0 && row_dur > 0.0 && diff > 5.0 {
+            continue;
+        }
+        let better = match &best {
+            None => true,
+            Some((bs, ba, bd, _)) => {
+                sim > *bs
+                    || (sim == *bs && agrees == Some(true) && !ba)
+                    || (sim == *bs && (agrees == Some(true)) == *ba && diff < *bd)
+            }
+        };
+        if better {
+            best = Some((sim, agrees == Some(true), diff, r));
+        }
+    }
+    lrclib_hit(best?.3)
+}
+
 // ---------------------------------------------------------------------------
-// 5. Genius (text only; 403 from some networks, which is just a miss)
+// 2. Genius (text only; 403 from some networks, which is just a miss)
 // ---------------------------------------------------------------------------
 
 fn genius(title: &str, artist: &str) -> Option<TextHit> {
@@ -867,7 +826,7 @@ fn genius_page(page_url: &str) -> Option<Vec<String>> {
 /// Clean a player-reported title/artist: strip "(Official Video)"-style
 /// suffixes, bracketed tags, feat. credits, leading track numbers and the
 /// YouTube "- Topic" artist suffix; split "Artist - Title" when the player
-/// reports no artist.
+
 fn clean_track(title: &str, artist: &str) -> (String, String) {
     let mut artist = artist.trim().trim_end_matches("- Topic").trim().to_string();
     let mut title = title.trim().to_string();
@@ -897,22 +856,60 @@ fn clean_track(title: &str, artist: &str) -> (String, String) {
         "lyric",
         "visualizer",
         "remaster",
+        "remix",
+        "live",
+        "radio edit",
+        "extended",
+        "sped up",
+        "slowed",
         "hd",
         "4k",
         "mv",
+        "ريمكس",
+        "مباشر",
+        "حفلة",
+        "كلمات",
     ];
     for (open, close) in [('(', ')'), ('[', ']')] {
+        // Scan every bracket group: a title bracket first ("Song (Part 2)
+        // [Official Video]") must not shield the packaging after it.
+        let mut from = 0usize;
         loop {
-            let Some(start) = title.find(open) else { break };
+            let Some(rel) = title[from..].find(open) else {
+                break;
+            };
+            let start = from + rel;
             let Some(end_rel) = title[start..].find(close) else {
                 break;
             };
             let inside = title[start + 1..start + end_rel].to_lowercase();
             if NOISE.iter().any(|w| inside.contains(w)) {
                 title.replace_range(start..=start + end_rel, " ");
+                from = start;
             } else {
-                break;
+                from = start + end_rel + 1;
             }
+        }
+    }
+    // Trailing packaging after a dash: "Song - Remix", "Song - Live at …",
+    // "Song - Remastered 2011". Only when what follows is packaging, so a
+    // real subtitle survives.
+    if let Some((head, tail)) = title.rsplit_once(" - ") {
+        let tail_l = tail.to_lowercase();
+        const TAIL_NOISE: &[&str] = &[
+            "remix",
+            "live",
+            "remaster",
+            "radio edit",
+            "extended",
+            "sped up",
+            "slowed",
+            "official",
+            "ريمكس",
+            "مباشر",
+        ];
+        if !head.trim().is_empty() && TAIL_NOISE.iter().any(|w| tail_l.starts_with(w)) {
+            title = head.trim().to_string();
         }
     }
     // feat. credits, in either field, run to the end.
@@ -940,15 +937,110 @@ fn has_arabic(s: &str) -> bool {
 fn fold(s: &str) -> String {
     s.chars()
         .filter_map(|c| match c {
-            '\u{0640}' | '\u{064B}'..='\u{0652}' | '\u{0670}' => None, // tatweel, harakat
-            'أ' | 'إ' | 'آ' => Some('ا'),
-            'ة' => Some('ه'),
-            'ى' => Some('ي'),
+            // tatweel, harakat, superscript alef, Qur'anic annotation marks
+            '\u{0640}' | '\u{064B}'..='\u{065F}' | '\u{0670}' | '\u{06D6}'..='\u{06ED}' => None,
+            'أ' | 'إ' | 'آ' | 'ٱ' => Some('ا'), // hamza/alef variants, wasla
+            'ة' | 'ۃ' => Some('ه'),
+            'ى' | 'ے' => Some('ي'),
             'ؤ' => Some('و'),
             'ئ' => Some('ي'),
+            'ء' => None, // standalone hamza is spelled inconsistently
+            '٠'..='٩' => Some(char::from_digit(c as u32 - 0x660, 10).unwrap_or(c)),
             _ => Some(c),
         })
         .collect()
+}
+
+/// Transliteration fold for Latin spellings of Arabic titles/artists:
+/// apostrophes dropped (Ma'ak -> maak), doubled letters collapsed
+/// (Tamally -> tamali, maak -> mak; y/i unified), common digraphs unified (kh->x is too
+/// lossy; only ph->f, ou->u, ee->i, oo->u). Comparison only, never display
+/// or cache keys, so collisions can only raise a similarity score that the
+/// duration/artist guards still have to pass.
+fn translit_fold(s: &str) -> String {
+    let n = normalise(&s.replace('\'', ""));
+    let mut out = String::with_capacity(n.len());
+    let mut prev = '\0';
+    for c in n.chars() {
+        if c == prev && c.is_ascii_alphabetic() {
+            continue;
+        }
+        out.push(c);
+        prev = c;
+    }
+    out.replace('y', "i")
+        .replace("ph", "f")
+        .replace("ou", "u")
+        .replace("ee", "i")
+        .replace("oo", "u")
+}
+
+/// Famous Arabic artists under their Latin spellings, so an Arabic-script
+/// artist can be checked against a Latin-script result row (and the other
+/// way round) instead of skipping the artist check entirely - skipping it
+/// is how a same-title cover by somebody else wins. Small and explicit on
+/// purpose; an artist not listed here keeps the old cross-script behaviour.
+fn artist_aliases(artist: &str) -> &'static [&'static str] {
+    match normalise(artist).as_str() {
+        "عمرو دياب" => &["amr diab", "amro diab"],
+        "عبد الحليم حافظ" | "عبد الحليم" => &[
+            "abdel halim hafez",
+            "abdel haleem hafiz",
+            "abd el halim hafez",
+            "abdelhalim hafez",
+        ],
+        "ام كلثوم" => &["umm kulthum", "oum kalthoum", "om kalthoum", "um kalthoum"],
+        "فيروز" => &["fairuz", "fayrouz", "fairouz"],
+        "محمد عبد الوهاب" => &["mohamed abdel wahab", "mohammed abd el wahab"],
+        "مياده الحناوي" => &["mayada el hennawy", "mayada al henawy"],
+        "ورده" => &["warda"],
+        "نجاه الصغيره" => &["najat al saghira", "nagat el saghira"],
+        "فريد الاطرش" => &["farid al atrash", "farid el atrache"],
+        "شاديه" => &["shadia", "shadiya"],
+        "صباح" => &["sabah"],
+        "تامر حسني" => &["tamer hosny", "tamer husny"],
+        "اليسا" => &["elissa"],
+        "نانسي عجرم" => &["nancy ajram"],
+        "كاظم الساهر" => &["kadim al sahir", "kazem al saher"],
+        "ماجد المهندس" => &["majid al mohandis"],
+        "حسين الجسمي" => &["hussain al jassmi", "hussein al jasmi"],
+        "شيرين عبد الوهاب" | "شيرين" => &["sherine", "shereen"],
+        "انغام" => &["angham"],
+        "اصاله" => &["assala", "asala"],
+        "محمد منير" => &["mohamed mounir", "mohammed mounir"],
+        "هاني شاكر" => &["hany shaker", "hani shaker"],
+        "حكيم" => &["hakim"],
+        "علي الحجار" => &["ali el haggar"],
+        "مدحت صالح" => &["medhat saleh"],
+        "راغب علامه" => &["ragheb alama"],
+        "وائل كفوري" => &["wael kfoury"],
+        "جورج وسوف" => &["george wassouf"],
+        "ملحم بركات" => &["melhem barakat"],
+        "زياد الرحباني" => &["ziad rahbani"],
+        "مارسيل خليفه" => &["marcel khalife"],
+        _ => &[],
+    }
+}
+
+/// Artist agreement for a result row: Some(true/false) when it can be
+/// judged (same script, or a known alias), None when cross-script and
+/// unknown - the caller then leans on title + duration alone.
+fn artist_agrees(artist: &str, row_artist: &str) -> Option<bool> {
+    if artist.is_empty() || row_artist.is_empty() {
+        return None;
+    }
+    if has_arabic(artist) == has_arabic(row_artist) {
+        return Some(similarity(artist, row_artist) >= 0.4);
+    }
+    let aliases = artist_aliases(artist);
+    if aliases.is_empty() {
+        return None;
+    }
+    Some(
+        aliases.iter().any(|a| {
+            similarity(a, row_artist) >= 0.6 || translit_fold(a) == translit_fold(row_artist)
+        }),
+    )
 }
 
 /// Lowercase, folded, punctuation to spaces, whitespace collapsed: the form
@@ -963,13 +1055,20 @@ fn normalise(s: &str) -> String {
         .join(" ")
 }
 
-/// 1.0 exact (normalised), 0.8 one contains the other, else token Jaccard.
+/// 1.0 exact (normalised, or transliteration-folded: Tamally Maak ==
+/// Tamali Ma'ak), 0.8 one contains the other, else token Jaccard.
 fn similarity(a: &str, b: &str) -> f64 {
+    // Fold transliteration from the originals: normalise turns Ma'ak's
+    // apostrophe into a space before the fold could drop it.
+    let (ta0, tb0) = (translit_fold(a), translit_fold(b));
     let (a, b) = (normalise(a), normalise(b));
     if a.is_empty() || b.is_empty() {
         return 0.0;
     }
     if a == b {
+        return 1.0;
+    }
+    if !ta0.is_empty() && ta0 == tb0 {
         return 1.0;
     }
     if a.contains(&b) || b.contains(&a) {
@@ -984,43 +1083,6 @@ fn similarity(a: &str, b: &str) -> f64 {
     } else {
         shared as f64 / union as f64
     }
-}
-
-/// arablyrics URL slug: lowercase, diacritics stripped, runs of anything that
-/// is not a letter/digit become one hyphen. Arabic letters (hamza forms
-/// included) are kept; the caller percent-encodes.
-fn slugify(s: &str) -> String {
-    let mut out = String::new();
-    for c in s.to_lowercase().chars() {
-        if matches!(c, '\u{0640}' | '\u{064B}'..='\u{0652}' | '\u{0670}') {
-            continue;
-        }
-        if c.is_alphanumeric() {
-            out.push(c);
-        } else if !out.is_empty() && !out.ends_with('-') {
-            out.push('-');
-        }
-    }
-    out.trim_matches('-').to_string()
-}
-
-fn percent_decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
-            if let Ok(b) = u8::from_str_radix(hex, 16) {
-                out.push(b);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 // ---------------------------------------------------------------------------
@@ -1081,40 +1143,9 @@ fn plain_lines(text: &str) -> Vec<String> {
 }
 
 // ---------------------------------------------------------------------------
-// HTML bits (arablyrics / Genius): deliberately small and fail-soft
+// HTML bits (Genius): deliberately small and fail-soft
 // ---------------------------------------------------------------------------
 
-fn hrefs(html: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut rest = html;
-    while let Some(pos) = rest.find("href=\"") {
-        let after = &rest[pos + 6..];
-        let Some(end) = after.find('"') else { break };
-        out.push(after[..end].to_string());
-        rest = &after[end..];
-    }
-    out
-}
-
-/// Inner HTML of the first `<div class="… {class} …">`, walking nested divs
-/// to the matching close. None when there is no such div.
-fn div_inner(html: &str, class: &str) -> Option<String> {
-    let mut rest = html;
-    loop {
-        let pos = rest.find("class=\"")?;
-        let after = &rest[pos + 7..];
-        let end = after.find('"')?;
-        if after[..end].split_whitespace().any(|c| c == class) {
-            let open_end = after[end..].find('>')? + end;
-            let (inner, _) = div_body(&after[open_end + 1..])?;
-            return Some(inner.to_string());
-        }
-        rest = &after[end..];
-    }
-}
-
-/// Given the HTML just after a `<div …>` opening tag, return its inner HTML
-/// and how many bytes it spans (inner + closing tag).
 fn div_body(html: &str) -> Option<(&str, usize)> {
     let mut depth = 1usize;
     let mut i = 0usize;
@@ -1229,10 +1260,10 @@ fn decode_entities(s: &str) -> String {
 // Published translation variant (Arabic <-> English)
 // ---------------------------------------------------------------------------
 //
-// None of Megalobiz/SyncLRC/LRCLIB exposes a translation field (checked
-// live), and Genius is the only source here that publishes translations as
-// their own pages ("Genius English Translations" / "Genius Arabic
-// Translations"). So a translation is accepted only when the source itself
+// LRCLIB exposes no translation field (checked live), and Genius is the
+// source that publishes translations as their own pages ("Genius English
+// Translations" / "Genius Arabic Translations"). So a translation is
+// accepted only when Genius itself
 // labels it one - explicit marker in the result title or artist - the base
 // title matches, and the fetched text really is in the target language.
 // A transliteration (Arabic song in Latin letters) is not a translation,
@@ -1240,7 +1271,6 @@ fn decode_entities(s: &str) -> String {
 // nothing is machine-translated here: no published translation = null, and
 // the UI says so plainly.
 
-/// Majority script of a text: "ar", "en" (Latin), or "other".
 fn text_lang(text: &str) -> &'static str {
     let (mut ar, mut lat) = (0usize, 0usize);
     for c in text.chars() {
@@ -1357,6 +1387,11 @@ fn translation_value(
         Some(l) => (l, true),
         None => (proportional(&text, dur), false),
     };
+    let attribution = if synced {
+        attribution.to_string()
+    } else {
+        format!("{attribution} • مزامنة تقريبية")
+    };
     json!({
         "lines": lines.iter().map(|l| json!({ "t": l.t, "text": l.text })).collect::<Vec<_>>(),
         "attribution": attribution,
@@ -1402,161 +1437,11 @@ fn genius_translation(
     None
 }
 
-fn megalobiz_translation(
-    title: &str,
-    artist: &str,
-    dur: f64,
-    target: &str,
-    original: &[Line],
-) -> Option<Value> {
-    let label = if target == "en" {
-        "English Translation"
-    } else {
-        "Arabic Translation"
-    };
-    let mut url = format!(
-        "https://api.megalobiz.com/api/public/v1/search?title={}&artist={}",
-        enc(&format!("{title} {label}")),
-        enc(artist)
-    );
-    if dur > 0.0 {
-        url.push_str(&format!("&duration={}", dur.round() as i64));
-    }
-    let body = http_json(Source::Megalobiz, &url)?;
-    for r in body.get("results")?.as_array()? {
-        let rt = r.get("title").and_then(Value::as_str).unwrap_or("");
-        let ra = r.get("artist").and_then(Value::as_str).unwrap_or("");
-        if !translation_accept(rt, ra, title, target) {
-            continue;
-        }
-        let score = r.get("score").and_then(Value::as_f64).unwrap_or(0.0);
-        let diff = r
-            .get("duration_diff")
-            .and_then(Value::as_f64)
-            .unwrap_or(f64::MAX);
-        if score < 0.6 || (dur > 0.0 && diff > 3.0) {
-            continue;
-        }
-        let lrc_url = r.get("lrc_url").and_then(Value::as_str)?;
-        let lrc = http_get(Source::Megalobiz, lrc_url, 1_000_000)?;
-        let text: Vec<String> = parse_lrc(&lrc).into_iter().map(|l| l.text).collect();
-        if !target_lang_ok(&text, target) {
-            return None;
-        }
-        let page = r.get("url").and_then(Value::as_str).unwrap_or("");
-        return Some(translation_value(
-            text,
-            original,
-            dur,
-            "ترجمة منشورة من Megalobiz",
-            page,
-            "megalobiz",
-            target,
-        ));
-    }
-    None
-}
-
-fn synclrc_translation(
-    title: &str,
-    artist: &str,
-    dur: f64,
-    target: &str,
-    original: &[Line],
-) -> Option<Value> {
-    let label = if target == "en" {
-        "English translation"
-    } else {
-        "Arabic translation"
-    };
-    let q = format!("{artist} {title} {label}");
-    let url = format!(
-        "https://api.synclrc.dev/search?q={}&limit=5&offset=0",
-        enc(&q)
-    );
-    let body = http_json(Source::SyncLrc, &url)?;
-    for r in body.get("results")?.as_array()? {
-        let track = r.get("track").and_then(Value::as_str).unwrap_or("");
-        let ra = r.get("artist").and_then(Value::as_str).unwrap_or("");
-        if !translation_accept(track, ra, title, target) {
-            continue;
-        }
-        let row_dur = r.get("duration").and_then(Value::as_f64).unwrap_or(0.0);
-        if dur > 0.0 && row_dur > 0.0 && (row_dur - dur).abs() > 3.0 {
-            continue;
-        }
-        let text = r
-            .get("lyrics")
-            .and_then(|l| l.get("plain"))
-            .and_then(Value::as_str)
-            .map(plain_lines)
-            .unwrap_or_default();
-        if !target_lang_ok(&text, target) {
-            return None;
-        }
-        return Some(translation_value(
-            text,
-            original,
-            dur,
-            "ترجمة منشورة من SyncLRC",
-            "",
-            "synclrc",
-            target,
-        ));
-    }
-    None
-}
-
-fn lrclib_translation(
-    title: &str,
-    artist: &str,
-    dur: f64,
-    target: &str,
-    original: &[Line],
-) -> Option<Value> {
-    let label = if target == "en" {
-        "English Translation"
-    } else {
-        "Arabic Translation"
-    };
-    let mut url = format!(
-        "https://lrclib.net/api/get?artist_name={}&track_name={}",
-        enc(artist),
-        enc(&format!("{title} ({label})"))
-    );
-    if dur > 0.0 {
-        url.push_str(&format!("&duration={}", dur.round() as i64));
-    }
-    let body = http_json(Source::LrcLib, &url)?;
-    let rt = body.get("trackName").and_then(Value::as_str).unwrap_or("");
-    let ra = body.get("artistName").and_then(Value::as_str).unwrap_or("");
-    if !translation_accept(rt, ra, title, target) {
-        return None;
-    }
-    let text = body
-        .get("plainLyrics")
-        .and_then(Value::as_str)
-        .map(plain_lines)
-        .unwrap_or_default();
-    if !target_lang_ok(&text, target) {
-        return None;
-    }
-    Some(translation_value(
-        text,
-        original,
-        dur,
-        "ترجمة منشورة من LRCLIB",
-        "",
-        "lrclib",
-        target,
-    ))
-}
-
 /// Attach lang/kind and, for an ok result in Arabic or English, a published
-/// translation into the other language when one is explicitly labelled as
-/// such by its source. Sequential and throttled like the original search;
-/// the whole payload (both variants) is what the cache stores, so switching
-/// language in the view never refetches.
+/// Genius translation into the other language when one is explicitly
+/// labelled as such. Bounded by TRANSLATION_BUDGET; the whole payload
+/// (both variants) is what the cache stores, so switching language in the
+/// view never refetches.
 fn attach_translation(out: &mut Value, title: &str, artist: &str, dur: f64) {
     let original = lines_from_value(out);
     let lang = song_lang(title, artist, &original);
@@ -1567,18 +1452,21 @@ fn attach_translation(out: &mut Value, title: &str, artist: &str, dur: f64) {
         return;
     }
     let target = if lang == "ar" { "en" } else { "ar" };
-    let found = genius_translation(title, artist, target, &original, dur)
-        .or_else(|| megalobiz_translation(title, artist, dur, target, &original))
-        .or_else(|| synclrc_translation(title, artist, dur, target, &original))
-        .or_else(|| lrclib_translation(title, artist, dur, target, &original));
-    if let Some(t) = found {
+    // Skip when the Genius gate alone would eat the budget (it was probably
+    // just used for the original); the original's first line is never held
+    // up long for the other language.
+    if gate_wait(Source::Genius) >= TRANSLATION_BUDGET {
+        return;
+    }
+    let (tx, rx) = std::sync::mpsc::channel::<Option<Value>>();
+    let (t, a) = (title.to_string(), artist.to_string());
+    std::thread::spawn(move || {
+        let _ = tx.send(genius_translation(&t, &a, target, &original, dur));
+    });
+    if let Ok(Some(t)) = rx.recv_timeout(TRANSLATION_BUDGET) {
         out["translation"] = t;
     }
 }
-
-// ---------------------------------------------------------------------------
-// Tests (pure functions only; no network)
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -1586,7 +1474,7 @@ mod tests {
 
     #[test]
     fn lrc_metadata_skipped_and_multi_tag() {
-        let lrc = "[ar:Ed Sheeran]\n[ti:Shape of You]\n[length:03:53]\n[re:Megalobiz]\n\
+        let lrc = "[ar:Ed Sheeran]\n[ti:Shape of You]\n[length:03:53]\n[re:LRCLIB]\n\
                    [00:09.63]The club isn't the best place\n[00:11.88][01:11.88]So the bar is where I go\n\
                    [00:14.63]\nnot a lyric line\n";
         let lines = parse_lrc(lrc);
@@ -1646,30 +1534,6 @@ mod tests {
     }
 
     #[test]
-    fn slugify_arabic_and_latin() {
-        assert_eq!(slugify("عمرو دياب"), "عمرو-دياب");
-        assert_eq!(slugify("تملي معاك"), "تملي-معاك");
-        assert_eq!(slugify("  Shape of You! "), "shape-of-you");
-        assert_eq!(slugify("أحلى دنيا"), "أحلى-دنيا");
-    }
-
-    #[test]
-    fn arablyrics_div_parse() {
-        let html = "<article class=\"song\"><div class=\"meta\">كلمات: فلان</div>\
-                    <div class=\"lyrics\"><p>تملي معاك ولو حتى بعيد عني<br>في قلبي هواك</p>\
-                    <div class=\"note\">arablyrics</div><p>تملي معاك &amp; تملي في بالي</p></div>\
-                    <div class=\"more\">أغاني أخرى</div></article>";
-        let lines = parse_arablyrics_page(html).expect("lyrics div parses");
-        assert_eq!(lines[0], "تملي معاك ولو حتى بعيد عني");
-        assert_eq!(lines[1], "في قلبي هواك");
-        assert!(lines.iter().any(|l| l.contains('&')));
-        assert!(!lines.iter().any(|l| l.contains("أغاني أخرى")));
-        // Fail soft: no div, or no Arabic, is a miss.
-        assert!(parse_arablyrics_page("<div class=\"other\">تملي معاك<br>في قلبي</div>").is_none());
-        assert!(parse_arablyrics_page("<div class=\"lyrics\">hello<br>world</div>").is_none());
-    }
-
-    #[test]
     fn title_cleaning() {
         assert_eq!(
             clean_track("Shape of You (Official Video) [HD]", "Ed Sheeran - Topic"),
@@ -1688,12 +1552,31 @@ mod tests {
     }
 
     #[test]
-    fn percent_decode_arabic_slug() {
-        assert_eq!(
-            percent_decode("%D8%AA%D9%85%D9%84%D9%8A-%D9%85%D8%B9%D8%A7%D9%83"),
-            "تملي-معاك"
-        );
+    fn race_decision_grace_and_deadline() {
+        let ms = Duration::from_millis;
+        // Nothing yet: keep waiting unless resolved/deadline.
+        assert!(!race_decide(None, true, None, false, false));
+        assert!(race_decide(None, true, None, true, false));
+        assert!(race_decide(None, true, None, false, true));
+        // Synced LRCLIB hit, Genius pending (Arabic pairing): wait for it.
+        assert!(!race_decide(Some(85), true, Some(ms(100)), false, false));
+        // Synced hit, nothing higher pending: immediate.
+        assert!(race_decide(Some(85), false, Some(ms(0)), false, false));
+        // Plain answer: grace for the other source, then first arrival.
+        assert!(!race_decide(Some(55), true, Some(ms(1000)), false, false));
+        assert!(race_decide(Some(55), true, Some(ms(1500)), false, false));
+        assert!(race_decide(Some(60), false, Some(ms(0)), false, false));
     }
+
+    #[test]
+    fn cache_ttl() {
+        assert!(cache_fresh(1000, 1000));
+        assert!(cache_fresh(1000, 1000 + CACHE_TTL_SECS - 1));
+        assert!(!cache_fresh(1000, 1000 + CACHE_TTL_SECS));
+        assert!(!cache_fresh(0, 1000));
+        assert!(!cache_fresh(2000, 1000)); // future stamp: not fresh
+    }
+
     #[test]
     fn language_detection() {
         let ar = vec![Line {
@@ -1761,5 +1644,44 @@ mod tests {
             &["Tamally maak".into(), "we law hata".into()],
             "ar"
         ));
+    }
+
+    #[test]
+    fn arabic_and_translit_matching() {
+        // Hamza/alef/ة/ى/tatweel/diacritic spellings compare equal.
+        assert_eq!(similarity("أهواك", "اهواك"), 1.0);
+        assert_eq!(similarity("قارئة الفنجان", "قارئه الفنجان"), 1.0);
+        assert_eq!(similarity("تملي معاك", "تمـلى معاك"), 1.0);
+        assert_eq!(similarity("ٱلْحَمْد", "الحمد"), 1.0);
+        // Transliteration variants.
+        assert_eq!(similarity("Tamally Maak", "Tamali Ma'ak"), 1.0);
+        assert_eq!(similarity("Ahwak", "Ahwaak"), 1.0);
+        assert!(similarity("Tamally Maak", "Ragea") < 0.4);
+        // Artist aliases across scripts; unknown cross-script is None.
+        assert_eq!(
+            artist_agrees("عبد الحليم حافظ", "Abdel Haleem Hafiz"),
+            Some(true)
+        );
+        assert_eq!(artist_agrees("عبد الحليم حافظ", "Bigsam"), Some(false));
+        assert_eq!(artist_agrees("عمرو دياب", "Amr Diab"), Some(true));
+        assert_eq!(artist_agrees("فنان مجهول", "Someone"), None);
+        assert_eq!(artist_agrees("Amr Diab", "Dakis"), Some(false));
+    }
+
+    #[test]
+    fn suffix_cleaning() {
+        assert_eq!(
+            clean_track("Tamally Maak (Remix)", "Amr Diab").0,
+            "Tamally Maak"
+        );
+        assert_eq!(clean_track("Song - Live at Wembley", "A").0, "Song");
+        assert_eq!(clean_track("Song - Remastered 2011", "A").0, "Song");
+        assert_eq!(
+            clean_track("Song (Part 2) [Official Video]", "A").0,
+            "Song (Part 2)"
+        );
+        assert_eq!(clean_track("أهواك (حفلة)", "عبد الحليم").0, "أهواك");
+        // A real subtitle survives.
+        assert_eq!(clean_track("Song - Part Two", "A").0, "Song - Part Two");
     }
 }

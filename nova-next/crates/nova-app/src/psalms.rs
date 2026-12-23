@@ -120,10 +120,31 @@ fn to_window(a: &Rc<RefCell<App>>, state: Value) {
     crate::prefs::send_kind(a, Kind::Psalms, "psalms-state", state);
 }
 
-/// The island's psalm changed (number, playing).
+/// The island's psalm changed (number, title, playing, pos, dur). Also published as a
+/// Windows media session (smtc_publish.rs) so the lock screen shows it with transport
+/// buttons; the buttons come back as "psalms-control" events for the island's <audio>.
 pub fn now(a: &Rc<RefCell<App>>, v: Value) {
     a.borrow_mut().psalms_now = v.clone();
-    to_window(a, json!({ "now": v }));
+    to_window(a, json!({ "now": v.clone() }));
+    let (n, playing) = (v["n"].as_i64().unwrap_or(0), v["playing"].as_bool().unwrap_or(false));
+    let title = v["title"].as_str().map(str::to_string).unwrap_or_else(|| title(n));
+    let (pos, dur) = (v["pos"].as_f64().unwrap_or(0.0), v["dur"].as_f64().unwrap_or(0.0));
+    let mut s = a.borrow_mut();
+    if s.smtc.is_none() && (1..=COUNT).contains(&n) {
+        let bus = s.bus.clone();
+        let hwnd = s.core.win.hwnd.0 as isize;
+        s.smtc = nova_sys::smtc_publish::Publisher::new(
+            hwnd,
+            std::sync::Arc::new(move |cmd: String| bus.event("psalms-control", json!(cmd))),
+        );
+    }
+    if let Some(p) = s.smtc.as_mut() {
+        if (1..=COUNT).contains(&n) {
+            p.update(&title, "الأنبا تكلا هيمانوت · st-takla.org", playing, pos, dur);
+        } else {
+            p.clear();
+        }
+    }
 }
 
 /// Messages from the window (psalms/preload.js).

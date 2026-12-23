@@ -1,8 +1,8 @@
-# Nova Island privacy policy
+# Astro Island privacy policy
 
 *Last updated: November 2, 2026*
 
-Nova Island is a free, open-source app by AmerTech. It has no account, no ads and no analytics. Nothing you do in Nova is collected, sold or shared.
+Astro Island is a free, open-source app by AmerTech. It has no account, no ads and no analytics. Nothing you do in Nova is collected, sold or shared.
 
 ## What stays on your PC
 Everything Nova shows is read and kept on your PC only:

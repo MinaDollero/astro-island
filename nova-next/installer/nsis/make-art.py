@@ -42,7 +42,7 @@ def sidebar():
     im.alpha_composite(logo, ((w - 84) // 2, 66))
     d = ImageDraw.Draw(im)
     f1, f2 = ImageFont.truetype(BOLD, 19), ImageFont.truetype(TEXT, 11)
-    for text, font, y, fill in (('Nova Island', f1, 168, (255, 255, 255)), ('A living island for', f2, 200, (176, 180, 205)),
+    for text, font, y, fill in (('Astro Island', f1, 168, (255, 255, 255)), ('A living island for', f2, 200, (176, 180, 205)),
                                 ('your Windows desktop', f2, 215, (176, 180, 205)), ('by AmerTech', f2, 284, (128, 132, 160))):
         tw = d.textlength(text, font=font)
         d.text(((w - tw) / 2, y), text, font=font, fill=fill)
