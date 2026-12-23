@@ -233,7 +233,11 @@ pub fn parse_reply(v: &Value) -> Option<Reply> {
 }
 
 /// What the map means right now: a verified reply inside its 7-day offline grace (and not
-/// past its own expiry) drives the split; an inactive reply (unknown / inactive / expired
+/// past its own expiry) drives the split. `expires: 0` with `active: true` is a lifetime
+/// licence — no expiry at all, never converted to a date; it follows the same 7-day
+/// offline grace as any verified reply, so a lifetime key still needs a successful
+/// recheck within a week of the last one or the paid switches close until it can.
+/// An inactive reply (unknown / inactive / expired
 /// / device_limit / trial_over) closes the paid switches but leaves the panel's free
 /// marks standing, so a feature the panel calls free works even on a dead key. A trial
 /// reply is the exception to the grace: it is trusted offline until the trial's own
@@ -685,6 +689,13 @@ mod tests {
         let m = effective(Some(&(r.clone(), now - GRACE_MS - 1)), now);
         assert!(m["gaming"] && m["themes"]);
         let m = effective(Some(&(r, now - GRACE_MS - 1)), now + GRACE_MS);
+        assert!(!m["gaming"] && m["phonelink"]);
+        // lifetime: expires 0, active — the panel's map inside the same 7-day
+        // offline grace, paid closes past it until a recheck succeeds
+        let r = reply(true, 0, &FEATURE_IDS);
+        let m = effective(Some(&(r.clone(), now - GRACE_MS + 1)), now);
+        assert!(m["gaming"] && m["themes"] && m["taskbar"]);
+        let m = effective(Some(&(r, now - GRACE_MS - 1)), now);
         assert!(!m["gaming"] && m["phonelink"]);
         // trial_over: paid off, free marks stand, even if the map says otherwise
         let mut r = reply(false, now - 1, &FEATURE_IDS);

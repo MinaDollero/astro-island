@@ -358,6 +358,7 @@
     'Pro features are on for the trial. Add a key to keep them.': 'مزايا Pro مفعّلة خلال التجربة. أضف مفتاحًا للاحتفاظ بها.',
     'The trial has ended. Type your key to turn Pro features back on.': 'انتهت التجربة. اكتب مفتاحك لإعادة تفعيل مزايا Pro.',
     'Pro': 'Pro',
+    'Pro - lifetime': 'برو — مدى الحياة',
     'Key expired': 'انتهى المفتاح',
     'This key is in use on another machine': 'هذا المفتاح مستخدم على جهاز آخر',
     'This key was not recognised': 'لم يتم التعرف على هذا المفتاح',

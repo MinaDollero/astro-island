@@ -683,7 +683,8 @@ function licenceText(l) {
   switch (l.state) {
     case 'trial': return l.expires ? `Trial - ends ${licDate(l.expires)}` : 'Trial';
     case 'trial_over': return 'Trial ended - add a key';
-    case 'pro': return l.expires ? `Pro until ${licDate(l.expires)}` : 'Pro';
+    // expires 0 with an active key is a lifetime licence: no expiry, no date anywhere
+    case 'pro': return l.expires ? `Pro until ${licDate(l.expires)}` : 'Pro - lifetime';
     case 'expired': return l.expires ? `Key expired on ${licDate(l.expires)}` : 'Key expired';
     case 'device_limit': return 'This key is in use on another machine';
     case 'unknown': return 'This key was not recognised';
