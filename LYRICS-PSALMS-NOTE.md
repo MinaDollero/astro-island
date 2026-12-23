@@ -247,3 +247,24 @@ tiles/PRO badges/saved footer.
   gate-ready, not built). Licence row EN/AR + Activate/Remove panel.
 - Live endpoint probe NOT performed (approval timed out); first real
   activation is live proof.
+
+## Update 2026-12-23 #19 (v23: one-click mode, Bluetooth)
+- One-click Pro off default: card dismiss > media play/pause > expand;
+  off = today exactly; licence map ANDs effective flag.
+- Bluetooth Pro off default: WinRT paired classic+BLE, battery only via
+  GATT 0x180F on connected BLE else "no battery reported by Windows";
+  connect/disconnect BLE only (classic no API, no dead button); no radio
+  plain state; pairing via ms-settings:bluetooth.
+
+## Update 2026-12-23 #20 (v24: one-click corrected, notifications, media picker, GPU temp, clipboard, Arabic lyrics, diagnostics, trial)
+- One-click = opens on click not hover; single hover path gated, click untouched.
+- Notifications one gate: dedupe 10s, DND drops local+phone, multi-phone
+  per-phone silence, gaming silences all + restores prior state exactly.
+- Media session picker with quiet fallback note; artwork/lyrics follow pick.
+- Gaming GPU temp LHM honest dash; balanced/wide show five stats + FPS/Ping.
+- Clipboard persists clips-history.json local, cap 50 unpinned/10 pins,
+  search, paste plain, clear keeps pins.
+- Arabic LRCLIB matching (aliases both scripts, q search, closest duration),
+  coverage 5/7->7/7 tested, RTL bdi, offset nudge + corrections local.
+- Diagnostics EXPERIMENTAL 30s window sampler-subtracted; trial server-led
+  row states, no local clock.

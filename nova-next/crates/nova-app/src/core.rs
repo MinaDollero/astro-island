@@ -121,6 +121,13 @@ pub struct Core {
     pending_rest: Option<(Rect, Instant)>,
     inside: bool,
     active: bool,
+    /// One-click mode: cursor is on the closed island and the window takes the mouse
+    /// so a click reaches the page, but the island is NOT open (`active` stays false,
+    /// no hover is sent, the strip/line/ghost still see a closed island).
+    armed: bool,
+    /// Opened by a click (the page told us via "opened"), not by hover: turning
+    /// one-click on must not close an island the user clicked open.
+    click_opened: bool,
     entered_at: Instant,
     suppress_until_leave: bool,
     near_sent: Option<(f64, f64)>,
@@ -141,7 +148,7 @@ impl Core {
             win, send, store, features, prefs, zoom,
             anchor: None, last_layout: String::new(), omni: None, omni_key: String::new(), drag: None, drag_from: None,
             user_hidden: false, fullscreen_hidden: false, tab_rects: Vec::new(), line: false, line_rect: Rect::default(), line_off_since: None, browser_rect: None, ghost: false, ghost_open: false, dimmed: false, clickable: false, pinned: false,
-            island_rect: Rect::default(), rest_rect: Rect::default(), pending_rest: None, inside: false, active: false, entered_at: Instant::now(), suppress_until_leave: false,
+            island_rect: Rect::default(), rest_rect: Rect::default(), pending_rest: None, inside: false, active: false, armed: false, click_opened: false, entered_at: Instant::now(), suppress_until_leave: false,
             near_sent: None, cursor_far: false,
         }
     }
@@ -491,6 +498,7 @@ impl Core {
         self.save_position();
         // don't pop the island open right after a move; re-arm when the cursor leaves
         self.suppress_until_leave = true;
+        self.set_armed(false);
         (self.send)("hover", json!(false));
         // dropped onto the tabs, or off them
         self.update_ghost();
@@ -609,11 +617,42 @@ impl Core {
         }
     }
 
+    /// One-click mode effective: switched on AND the licence map opens it (the same
+    /// AND glass.rs applies to the page's copy of the flag).
+    pub fn one_click(&self) -> bool {
+        self.features.bool("oneClick") && nova_services::licence::allowed("oneclick")
+    }
+
+    /// Arm/disarm mouse capture without opening: hover in one-click mode. The window
+    /// takes clicks on the island's pixels so the click that opens it reaches the
+    /// page; nothing is sent to the page and `active` (open) is untouched.
+    fn set_armed(&mut self, on: bool) {
+        if on == self.armed || self.active {
+            return;
+        }
+        self.armed = on;
+        self.win.set_ignore_mouse(!on);
+    }
+
+    /// The page opened the island by a click (renderer "opened"): now it is open
+    /// for the strip/line/ghost exactly as a hover-open is. Only from armed (cursor
+    /// on it); a pinned/hotkey open already has its own state.
+    pub fn opened_by_click(&mut self) {
+        if self.armed && !self.active {
+            self.click_opened = true;
+            self.set_active(true);
+        }
+    }
+
     fn set_active(&mut self, on: bool) {
         if on == self.active {
             return;
         }
         self.active = on;
+        self.armed = false;
+        if !on {
+            self.click_opened = false;
+        }
         self.win.set_ignore_mouse(!on);
         if !on {
             self.win.set_focusable(false);
@@ -693,7 +732,19 @@ impl Core {
         self.inside = now;
         if !now {
             self.suppress_until_leave = false;
+            self.set_armed(false);
             self.set_active(false);
+        } else if self.one_click() {
+            // one-click: hover does nothing but arm the click. An island hover-opened
+            // before the setting was switched on closes again (unless clicked/pinned).
+            if self.active && !self.click_opened && !self.pinned {
+                self.set_active(false);
+            }
+            if !self.active && !self.suppress_until_leave && (!self.ghost || self.clickable) {
+                self.set_armed(true);
+            } else if self.ghost && !self.clickable {
+                self.set_armed(false); // over a browser's tabs clicks still fall through
+            }
         } else if !self.active && !self.suppress_until_leave && (!self.ghost || self.clickable) && self.entered_at.elapsed().as_millis() >= HOVER_INTENT_MS {
             self.set_active(true);
         }

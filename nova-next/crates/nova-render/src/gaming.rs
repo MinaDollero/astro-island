@@ -209,10 +209,15 @@ fn draw(st: &mut Strip) {
         let Some(mut value) = text(&dw, &it.value, 12.5, true) else {
             continue;
         };
-        if let Some(two) = text(&dw, "88%", 12.5, true) {
-            if it.value.ends_with('%') {
-                value.w = value.w.max(two.w);
-            }
+        let two = if it.value.ends_with('%') {
+            Some("88%")
+        } else if it.value.ends_with('°') {
+            Some("88°")
+        } else {
+            None
+        };
+        if let Some(two) = two.and_then(|t| text(&dw, t, 12.5, true)) {
+            value.w = value.w.max(two.w);
         }
         pieces.push((label, value));
     }

@@ -9,10 +9,12 @@
 //!
 //! FPS is a dash, always: the only honest source is an ETW present-events session
 //! (what PresentMon reads), which needs administrator rights this app doesn't
-//! have. No fake number, nothing inferred from a timer. CPU temperature comes
-//! from Libre Hardware Monitor's WMI namespace only (gaming_stats.rs); offline
-//! shows a dash. Latency is the TCP connect time to Cloudflare 1.1.1.1:443
-//! (netspeed::ping_now, the same ping the island already shows).
+//! have. No fake number, nothing inferred from a timer. CPU and GPU temperature
+//! come from one probe of Libre Hardware Monitor's WMI namespace only
+//! (gaming_stats.rs), under the one temperature switch; whichever LHM does not
+//! report shows a dash, never a guess, and the Settings page says why. Latency
+//! is the TCP connect time to Cloudflare 1.1.1.1:443 (netspeed::ping_now, the
+//! same ping the island already shows).
 //!
 //! Evaluated on each nova-sys line (~500 ms) on the window thread, like the
 //! taskbar strip; the strip's own refresh honours Low overhead (2 s vs 1 s).
@@ -40,8 +42,9 @@ pub static QUIET: AtomicBool = AtomicBool::new(false);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Ctrl+Alt+G hid the strip for this game session; it comes back next game.
 static HIDDEN: AtomicBool = AtomicBool::new(false);
-/// Last CPU temperature ×10, or a negative Lhm state: -1 not installed, -2 offline.
-static TEMP: AtomicI64 = AtomicI64::new(-2);
+/// Last CPU / GPU temperature ×10, or a negative Lhm state: -1 not installed, -2 offline.
+static CPU_TEMP: AtomicI64 = AtomicI64::new(-2);
+static GPU_TEMP: AtomicI64 = AtomicI64::new(-2);
 
 /// Full-screen apps that are not games (a video/photo fills the screen too).
 const NOT_GAMES: &[&str] = &[
@@ -136,23 +139,29 @@ thread_local! {
     static ST: RefCell<Option<State>> = const { RefCell::new(None) };
 }
 
-fn temp_state() -> Lhm {
-    match TEMP.load(Ordering::Relaxed) {
+fn temp_state(slot: &AtomicI64) -> Lhm {
+    match slot.load(Ordering::Relaxed) {
         -1 => Lhm::NotInstalled,
         -2 => Lhm::Offline,
         v => Lhm::Value(v as f32 / 10.0),
     }
 }
 
-/// Kick the LHM read on a worker (WMI can take a moment); result lands in TEMP.
+fn temp_code(t: Lhm) -> i64 {
+    match t {
+        Lhm::NotInstalled => -1,
+        Lhm::Offline => -2,
+        Lhm::Value(t) => (t * 10.0).round() as i64,
+    }
+}
+
+/// Kick the LHM read on a worker (WMI can take a moment); one probe fills both
+/// CPU_TEMP and GPU_TEMP.
 fn refresh_temp() {
     std::thread::spawn(|| {
-        let v = match nova_sys::gaming_stats::lhm_cpu_temp() {
-            Lhm::NotInstalled => -1,
-            Lhm::Offline => -2,
-            Lhm::Value(t) => (t * 10.0).round() as i64,
-        };
-        TEMP.store(v, Ordering::Relaxed);
+        let temps = nova_sys::gaming_stats::lhm_temps();
+        CPU_TEMP.store(temp_code(temps.cpu), Ordering::Relaxed);
+        GPU_TEMP.store(temp_code(temps.gpu), Ordering::Relaxed);
     });
 }
 
@@ -171,12 +180,13 @@ pub fn snapshot(app: &Rc<RefCell<App>>) -> Value {
             refresh_temp();
         }
     }
-    let temp = temp_state();
-    let (temp_v, temp_state) = match temp {
+    let temp_json = |slot: &AtomicI64| match temp_state(slot) {
         Lhm::Value(t) => (json!(t.round()), "ok"),
         Lhm::NotInstalled => (Value::Null, "not-installed"),
         Lhm::Offline => (Value::Null, "offline"),
     };
+    let (temp_v, temp_state) = temp_json(&CPU_TEMP);
+    let (gpu_temp_v, gpu_temp_state) = temp_json(&GPU_TEMP);
     let ping = nova_services::netspeed::PING_MS.load(Ordering::Relaxed);
     ST.with(|st| {
         let st = st.borrow();
@@ -194,6 +204,8 @@ pub fn snapshot(app: &Rc<RefCell<App>>) -> Value {
             "latencyHost": "1.1.1.1",
             "temp": temp_v,
             "tempState": temp_state,
+            "gpuTemp": gpu_temp_v,
+            "gpuTempState": gpu_temp_state,
             "tempOn": f["gamingCpuTemp"] == true,
             "games": games(app),
         })
@@ -230,16 +242,20 @@ fn items(size: &str, s: &State, temp_on: bool) -> Vec<Item> {
                 format!("{ping} ms")
             },
         });
-        // CPU temperature: balanced and wide only, and only while its row is on;
-        // offline (LHM not installed / not running) is a dash, never a guess
+        // CPU and GPU temperature: balanced and wide only, and only while the
+        // temperature row is on; either one LHM does not report (not installed /
+        // not running / no such sensor) is a dash, never a guess - the Settings
+        // page carries the reason
         if temp_on {
-            out.push(Item {
-                label: "CPU °C".into(),
-                value: match temp_state() {
-                    Lhm::Value(t) => format!("{}°", t.round() as i64),
-                    _ => "–".into(),
-                },
-            });
+            for (label, slot) in [("CPU °C", &CPU_TEMP), ("GPU °C", &GPU_TEMP)] {
+                out.push(Item {
+                    label: label.into(),
+                    value: match temp_state(slot) {
+                        Lhm::Value(t) => format!("{}°", t.round() as i64),
+                        _ => "–".into(),
+                    },
+                });
+            }
         }
     }
     out
@@ -261,6 +277,10 @@ pub fn on_line(app: &Rc<RefCell<App>>) {
     let (exe, _) = nova_sys::win::foreground_info();
     let active = mode && is_game(&exe, nova_sys::win::is_fullscreen(), &games(app));
     ACTIVE.store(active, Ordering::Relaxed);
+    // gaming silences every notification (local + phone) through the one
+    // gate, regardless of Do not disturb; ending the game clears only this
+    // flag, so the previous DND state comes back exactly (notify_gate.rs)
+    crate::notify_gate::set_gaming_silence(active);
     let quiet = active && f["gamingQuietPlay"] == true;
     if QUIET.swap(quiet, Ordering::Relaxed) != quiet {
         (app.borrow().core.send)("gaming-quiet", json!(quiet));
@@ -346,6 +366,7 @@ pub fn on_line(app: &Rc<RefCell<App>>) {
 pub fn set_enabled(app: &Rc<RefCell<App>>, on: bool) {
     if !on {
         ACTIVE.store(false, Ordering::Relaxed);
+        crate::notify_gate::set_gaming_silence(false);
         if QUIET.swap(false, Ordering::Relaxed) {
             (app.borrow().core.send)("gaming-quiet", json!(false));
         }
@@ -388,6 +409,39 @@ mod tests {
         assert!(
             is_game("chrome", false, &["chrome".into()]),
             "the user's list wins"
+        );
+    }
+
+    #[test]
+    fn strip_items_by_size() {
+        let s = State {
+            cpu: (0, 0),
+            cpu_pct: 42,
+            ram_pct: 63,
+            gpu: Some(87),
+            stats_at: Instant::now(),
+            temp_at: Instant::now(),
+            ping_at: Instant::now(),
+            was_active: false,
+            shown: false,
+        };
+        let labels = |size: &str, temp_on: bool| {
+            items(size, &s, temp_on)
+                .iter()
+                .map(|i| i.label.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(labels("slim", true), ["FPS", "CPU", "GPU"]);
+        // Balanced/wide: CPU%, GPU% and RAM% plus both temperatures (and FPS/Ping).
+        assert_eq!(
+            labels("balanced", true),
+            ["FPS", "CPU", "GPU", "RAM", "Ping", "CPU °C", "GPU °C"]
+        );
+        assert_eq!(labels("wide", true), labels("balanced", true));
+        assert_eq!(
+            labels("balanced", false),
+            ["FPS", "CPU", "GPU", "RAM", "Ping"],
+            "the temperature switch hides both temperatures together"
         );
     }
 

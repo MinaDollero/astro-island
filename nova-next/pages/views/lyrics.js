@@ -52,7 +52,24 @@ const LyricsWindow = (() => {
     if (i < 0) return [-1, -1, 0];
     return [i - 1 >= 0 ? i - 1 : -1, i, i + 1 < n ? i + 1 : -1];
   }
-  return { currentAt, slots };
+  // Bidi segments: Latin/digit runs inside an Arabic line are isolated
+  // LTR islands (rendered as <bdi class=ly-ltr>), Arabic runs stay RTL;
+  // neutrals (spaces/punctuation) attach to the run before them, so
+  // "أنا بحبك يا Baby، دايمًا!" keeps Baby in place with its comma after
+  // it in reading order and nothing reorders when the highlight moves.
+  function segments(text) {
+    const out = [];
+    const re = /[A-Za-z0-9]+(?:[ .,'&+-][A-Za-z0-9]+)*/g;
+    let last = 0, m;
+    while ((m = re.exec(text || ''))) {
+      if (m.index > last) out.push({ text: text.slice(last, m.index), dir: 'rtl' });
+      out.push({ text: m[0], dir: 'ltr' });
+      last = m.index + m[0].length;
+    }
+    if (last < (text || '').length) out.push({ text: text.slice(last), dir: 'rtl' });
+    return out.length ? out : [{ text: text || '', dir: 'rtl' }];
+  }
+  return { currentAt, slots, segments };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = LyricsWindow;
 
@@ -115,6 +132,19 @@ if (typeof module !== 'undefined' && module.exports) module.exports = LyricsWind
       <span class="ly-loading" dir="rtl" lang="ar" hidden>جارٍ التحميل…</span>${langSwitch}
       <button class="mini-btn ly-close" type="button" aria-label="Close lyrics">${ICON_X}</button>
     </div>${windowHtml}
+    <div class="ly-tools">
+      <span class="ly-off" dir="rtl" lang="ar">التوقيت</span>
+      <button type="button" class="mini-btn" data-off="-0.5" title="Earlier">−0.5</button>
+      <span class="ly-off-val">0.0s</span>
+      <button type="button" class="mini-btn" data-off="0.5" title="Later">+0.5</button>
+      <button type="button" class="mini-btn ly-off-reset" dir="rtl" lang="ar">تصفير</button>
+      <button type="button" class="mini-btn ly-fix" dir="rtl" lang="ar">تصحيح السطر</button>
+    </div>
+    <div class="ly-editor" hidden>
+      <input class="ly-editor-input" type="text" dir="auto" maxlength="500">
+      <button type="button" class="mini-btn ly-editor-save" dir="rtl" lang="ar">حفظ</button>
+      <button type="button" class="mini-btn ly-editor-cancel" dir="rtl" lang="ar">إلغاء</button>
+    </div>
     <a class="ly-src" href="#" dir="auto" hidden></a>`;
   view.append(panel);
 
@@ -142,6 +172,12 @@ if (typeof module !== 'undefined' && module.exports) module.exports = LyricsWind
   let current = -2; // current index in `lines` (-1 = before the first)
   let pendingLang = null; // language clicked while a fetch was in flight
   let fetching = false;
+  let offset = 0; // user timing nudge, seconds (+ = lyrics later), per track
+  let corrections = {}; // {lineIndex: text}, saved locally via the backend
+  const offValEl = panel.querySelector('.ly-off-val');
+  const editorEl = panel.querySelector('.ly-editor');
+  const editorInput = panel.querySelector('.ly-editor-input');
+  let editingIdx = -1;
 
   const track = () => {
     const m = state.media || {};
@@ -201,7 +237,10 @@ if (typeof module !== 'undefined' && module.exports) module.exports = LyricsWind
       s.msgEl.hidden = true;
       s.windowEl.hidden = false;
     }
-    lines = v.lines.map((l) => ({ t: typeof l.t === 'number' ? l.t : null, text: l.text || '' }));
+    lines = v.lines.map((l, i) => ({
+      t: typeof l.t === 'number' ? l.t : null,
+      text: corrections[i] || l.text || '',
+    }));
     const kindLabel = 'الكلمات الأصلية';
     srcEl.textContent = v.attribution ? `${v.attribution} • ${kindLabel}` : kindLabel;
     srcEl.dataset.url = v.url || '';
@@ -220,6 +259,9 @@ if (typeof module !== 'undefined' && module.exports) module.exports = LyricsWind
       return;
     }
     result = r;
+    offset = typeof r.user?.offset === 'number' ? r.user.offset : 0;
+    corrections = (r.user && r.user.corrections) || {};
+    syncOffset();
     // A language clicked during the fetch wins; otherwise the automatic
     // choice is the default: the song's own language.
     const want = pendingLang;
@@ -268,7 +310,40 @@ if (typeof module !== 'undefined' && module.exports) module.exports = LyricsWind
         fetching = false;
         pendingLang = null;
         titleEl.textContent = '';
-        showMsg('no-track');
+        function syncOffset() {
+    offValEl.textContent = `${offset > 0 ? '+' : ''}${offset.toFixed(1)}s`;
+  }
+  function saveUser() {
+    const tr = track();
+    if (!tr || !bridge.lyricsUserSave) return;
+    bridge.lyricsUserSave({ title: tr.title, artist: tr.artist, dur: keyDur || tr.dur, offset, corrections })
+      .catch(() => {});
+  }
+  panel.querySelectorAll('[data-off]').forEach((b) => b.addEventListener('click', () => {
+    offset = Math.max(-30, Math.min(30, offset + parseFloat(b.dataset.off)));
+    syncOffset(); saveUser(); tick(true);
+  }));
+  panel.querySelector('.ly-off-reset').addEventListener('click', () => {
+    offset = 0; syncOffset(); saveUser(); tick(true);
+  });
+  panel.querySelector('.ly-fix').addEventListener('click', () => {
+    if (current < 0 || !lines[current]) return;
+    editingIdx = current;
+    editorInput.value = lines[current].text;
+    editorEl.hidden = false;
+    editorInput.focus();
+  });
+  panel.querySelector('.ly-editor-cancel').addEventListener('click', () => { editorEl.hidden = true; });
+  panel.querySelector('.ly-editor-save').addEventListener('click', () => {
+    if (editingIdx < 0) return;
+    const text = editorInput.value.trim();
+    if (text) corrections[editingIdx] = text; else delete corrections[editingIdx];
+    editorEl.hidden = true;
+    saveUser();
+    if (result) setLang(viewLang); // repaint with the correction in place
+  });
+  syncOffset();
+  showMsg('no-track');
       }
       return;
     }
@@ -279,7 +354,18 @@ if (typeof module !== 'undefined' && module.exports) module.exports = LyricsWind
 
   function renderSlot(el, idx) {
     const line = idx >= 0 ? lines[idx] : null;
-    el.textContent = line ? line.text : '';
+    el.textContent = '';
+    if (line) {
+      for (const seg of LyricsWindow.segments(line.text)) {
+        if (seg.dir === 'ltr' && arabic(line.text)) {
+          const bdi = document.createElement('bdi');
+          bdi.className = 'ly-ltr';
+          bdi.dir = 'ltr';
+          bdi.textContent = seg.text;
+          el.append(bdi);
+        } else el.append(document.createTextNode(seg.text));
+      }
+    }
     el.dir = line && arabic(line.text) ? 'rtl' : 'ltr';
     el.lang = line && arabic(line.text) ? 'ar' : '';
     el.classList.toggle('empty', !line);
@@ -291,8 +377,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = LyricsWind
     el.classList.toggle('seekable', seekable);
     el.title = seekable ? fmt(line.t) : '';
     el.onclick = seekable ? () => {
-      bridge.mediaCmd(`seek ${line.t.toFixed(1)}`);
-      state.media.pos = line.t;
+      bridge.mediaCmd(`seek ${(line.t + offset).toFixed(1)}`);
+      state.media.pos = line.t + offset;
       state.mediaAt = performance.now();
       tick(true);
     } : null;
@@ -323,7 +409,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = LyricsWind
   window.addEventListener('resize', () => { fitStrip(); });
   function tick(force) {
     if (!lines.length) { fitStrip(); return; }
-    const i = LyricsWindow.currentAt(lines, mediaPos());
+    const i = LyricsWindow.currentAt(lines, mediaPos() - offset);
     if (i === current && !force) return;
     const moved = i !== current;
     current = i;

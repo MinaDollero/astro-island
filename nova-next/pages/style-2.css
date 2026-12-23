@@ -24,7 +24,20 @@
 .clip-tools svg { width: 12px; height: 12px; }
 .clip-row.pinned .clip-tools .pin { color: rgb(var(--accent-rgb)); }
 .clip-row.pinned .clip-tools .pin svg { fill: currentColor; }
-.clip-row.pinned:not(:hover) .clip-tools [data-act="open"] { display: none; }
+.clip-row.pinned:not(:hover) .clip-tools [data-act="open"],
+.clip-row.pinned:not(:hover) .clip-tools [data-act="plain"] { display: none; }
+/* quick search over the history (views/system.js injects it above the list; .search is style.css) */
+.clip-search { flex: none; height: 26px; margin: 0 2px 6px 0; padding: 0 8px; border-radius: 8px; }
+.clip-search svg { width: 13px; height: 13px; }
+.clip-search input { font-size: 12px; }
+.clips.reading .clip-search { visibility: hidden; }
+/* paste as plain text: a labelled button in the row tools and the full view head */
+.clip-plain-btn {
+  flex: none; height: 22px; padding: 0 7px; border-radius: 7px; background: var(--fill-1);
+  font-size: 10.5px; font-weight: 650; color: var(--text-2); transition: background var(--dur-fast), color var(--dur-fast);
+}
+.clip-plain-btn:hover { background: var(--fill-2); color: var(--text-1); }
+.clip-plain-btn.done, .clip-full.copied .clip-plain-btn { color: var(--green); }
 .clip-row.pinned + .clip-row:not(.pinned) { margin-top: 3px; box-shadow: 0 -1px 0 var(--fill-1); border-radius: 0 0 9px 9px; }
 .clip-full {
   position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; gap: 6px; padding: 8px 8px 8px 10px;
@@ -499,3 +512,19 @@ body.no-anim .artbg { transition: none; }
 .phone-notif-head span { color: var(--text-2); flex: none; }
 .phone-notif-title { font-size: 13px; font-weight: 600; margin-top: 2px; overflow-wrap: anywhere; }
 .phone-notif-text { font-size: 12.5px; color: var(--text-2); line-height: 1.4; margin-top: 1px; overflow-wrap: anywhere; }
+
+/* Lyrics tools (offset nudge + line correction) and bidi isolation:
+   Latin runs inside an Arabic line are LTR islands, so order and
+   punctuation stay put and the centred highlight never jumps. */
+.ly-slot { unicode-bidi: isolate; }
+.ly-ltr { direction: ltr; unicode-bidi: isolate; }
+.ly-tools { flex: none; display: flex; align-items: center; gap: 6px; padding-top: 6px;
+  font-size: 11.5px; color: var(--text-3); }
+.ly-tools .mini-btn { padding: 2px 8px; font-size: 11px; }
+.ly-off-val { min-width: 38px; text-align: center; font-variant-numeric: tabular-nums; }
+.ly-fix { margin-inline-start: auto; }
+.ly-editor { flex: none; display: flex; gap: 6px; padding-top: 6px; }
+.ly-editor[hidden] { display: none; }
+.ly-editor-input { flex: 1; min-width: 0; padding: 5px 9px; border-radius: 9px;
+  background: var(--fill-1); box-shadow: inset 0 0 0 .5px var(--card-stroke);
+  color: var(--text-1); font-size: 13px; }

@@ -245,6 +245,9 @@
                   <svg class="s ico" viewBox="0 0 24 24"><path d="M21 10V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h4"/><rect x="12" y="13" width="10" height="7" rx="2"/></svg>
                   <span class="spin" aria-hidden="true"></span>
                 </button>
+                <button id="m-src-btn" class="mini-btn m-src-btn" title="Choose media source" aria-label="Choose media source" aria-haspopup="dialog">
+                  <svg class="s" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>
+                </button>
               </div>
 
               <div id="m-progress" class="progress">
@@ -276,6 +279,20 @@
               </div>
             </div>
           </div>
+
+          <!-- source picker: every media session, Auto first; an overlay, so the
+               media view's fixed height (lyrics strip included) never jumps -->
+          <div id="m-src-panel" class="m-src-panel" role="dialog" aria-label="Media source" hidden>
+            <div class="m-src-head">
+              <span>Media source</span>
+              <button id="m-src-close" class="mini-btn" aria-label="Close media source picker" title="Close">
+                <svg class="s" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+              </button>
+            </div>
+            <div id="m-src-note" class="m-src-note" hidden></div>
+            <div id="m-src-list" class="m-src-list" role="listbox" aria-label="Media sessions"></div>
+          </div>
+          <div id="m-src-gone" class="m-src-gone" role="status" hidden></div>
         </section>
 
         <!-- PSALMS: the 150 psalms, streamed by the island itself; always available -->

@@ -1,16 +1,19 @@
-//! Gaming strip numbers that Windows does not publish itself: CPU temperature from
+//! Gaming strip numbers that Windows does not publish itself: CPU and GPU temperature from
 //! LibreHardwareMonitor's WMI namespace, and GPU utilisation from PDH performance counters.
 //!
-//! CPU temperature: LibreHardwareMonitor (LHM) publishes `root\LibreHardwareMonitor` while it
-//! runs; there is no other unprivileged source for a CPU temperature on Windows. The three
-//! outcomes are kept apart so the UI can say the right thing:
+//! Temperatures: LibreHardwareMonitor (LHM) publishes `root\LibreHardwareMonitor` while it
+//! runs; there is no other unprivileged source for a CPU or GPU temperature on Windows. One
+//! probe of the namespace yields both ([`lhm_temps`]), each with three outcomes kept apart so
+//! the UI can say the right thing:
 //!   * [`Lhm::NotInstalled`] - connecting to the namespace failed. That covers LHM not being
 //!     installed AND installed but not running (the namespace only exists while it runs), plus
 //!     a broken/stopped WMI service; the API cannot tell those apart, so UI copy should say
-//!     "install / run LibreHardwareMonitor", not just "not installed".
+//!     "install / run LibreHardwareMonitor", not just "not installed". Both temperatures
+//!     report this together: it is a property of the probe, not of either sensor.
 //!   * [`Lhm::Offline`] - the namespace connected (or COM/the locator/query itself failed) but
-//!     no usable CPU temperature row came back: LHM running with no CPU temp sensor, sensors
-//!     not ready yet, only GPU/board temperatures, implausible values, or the query timed out.
+//!     no usable temperature row for that part came back: LHM running with no such sensor
+//!     (e.g. a CPU temperature but no GPU one), sensors not ready yet, only board/drive
+//!     temperatures, implausible values, or the query timed out.
 //!   * [`Lhm::Value`] - degrees Celsius.
 //!
 //! GPU: `\GPU Engine(*)\Utilization Percentage` (English counter names, so it works on any
@@ -51,7 +54,7 @@ use windows::{
     },
 };
 
-/// CPU temperature from LibreHardwareMonitor; see the module docs for what each case means.
+/// One temperature from LibreHardwareMonitor; see the module docs for what each case means.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Lhm {
     NotInstalled,
@@ -60,11 +63,21 @@ pub enum Lhm {
     Value(f32),
 }
 
-/// One row of LHM's `Sensor` class (only the columns the query selects).
+/// Both temperatures from one probe of the LHM namespace.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Temps {
+    pub cpu: Lhm,
+    pub gpu: Lhm,
+}
+
+/// One row of LHM's `Sensor` class (only the columns the query selects). `parent` is the
+/// owning hardware's identifier (e.g. `/amdcpu/0`, `/gpu-nvidia/0`), empty when LHM does
+/// not report one; it tells a GPU sensor from a CPU one when the name alone would not.
 struct SensorRow {
     name: String,
     kind: String,
     value: f32,
+    parent: String,
 }
 
 /// What one probe of the LHM namespace established, before it is mapped onto [`Lhm`].
@@ -78,13 +91,47 @@ enum Probe {
     Rows(Vec<SensorRow>),
 }
 
-/// Pure mapping from a probe outcome to the public result.
-fn classify(probe: Probe) -> Lhm {
+/// Pure mapping from a probe outcome to the public result. A failed connect or query
+/// settles both temperatures the same way; only a row set can split them (one part has a
+/// sensor LHM reports, the other does not).
+fn classify(probe: Probe) -> Temps {
     match probe {
-        Probe::ConnectFailed => Lhm::NotInstalled,
-        Probe::Unavailable => Lhm::Offline,
-        Probe::Rows(rows) => pick_cpu_temp(&rows).map_or(Lhm::Offline, Lhm::Value),
+        Probe::ConnectFailed => Temps {
+            cpu: Lhm::NotInstalled,
+            gpu: Lhm::NotInstalled,
+        },
+        Probe::Unavailable => Temps {
+            cpu: Lhm::Offline,
+            gpu: Lhm::Offline,
+        },
+        Probe::Rows(rows) => Temps {
+            cpu: pick_cpu_temp(&rows).map_or(Lhm::Offline, Lhm::Value),
+            gpu: pick_gpu_temp(&rows).map_or(Lhm::Offline, Lhm::Value),
+        },
     }
+}
+
+/// The temperature rows either pick may use: `(lowercased name, lowercased parent, °C)`.
+/// Non-temperature rows, `Distance to TjMax`-style deltas, and implausible values (LHM
+/// reports 0 for a dead sensor) are dropped here, once, for both picks.
+fn usable_temps(rows: &[SensorRow]) -> Vec<(String, String, f32)> {
+    rows.iter()
+        .filter(|r| r.kind.eq_ignore_ascii_case("Temperature"))
+        .filter(|r| r.value.is_finite() && r.value > 0.0 && r.value <= 125.0)
+        .map(|r| (r.name.to_lowercase(), r.parent.to_lowercase(), r.value))
+        .filter(|(name, _, _)| !name.contains("distance") && !name.contains("tjmax"))
+        .collect()
+}
+
+/// A row belongs to the GPU when its name says so (`GPU Core`, `GPU Hot Spot`, `GPU Memory
+/// Junction` - the last two are GPU-only sensors even without the prefix) or its parent
+/// hardware is a GPU (`/gpu-nvidia/0`, `/atigpu/0`, ...), whatever the sensor is called.
+fn is_gpu_sensor(name: &str, parent: &str) -> bool {
+    parent.contains("gpu")
+        || name.contains("gpu")
+        || name.contains("hot spot")
+        || name.contains("hotspot")
+        || name.contains("memory junction")
 }
 
 /// Pick the CPU temperature out of LHM temperature rows, in this order (first tier with a
@@ -98,15 +145,13 @@ fn classify(probe: Probe) -> Lhm {
 ///   7. `Core Average`
 ///   8. the average of the per-core sensors (`CPU Core #1`, `P-Core #1`, ...)
 ///   9. any other sensor whose name mentions the CPU
-/// Non-temperature rows, `Distance to TjMax`-style deltas, and implausible values (LHM
-/// reports 0 for a dead sensor) are ignored; a GPU-only row set therefore yields `None`.
+/// GPU rows are excluded first, by name or parent ([`is_gpu_sensor`]), so `GPU Core` can
+/// never be read as a CPU core; a GPU-only row set therefore yields `None`.
 fn pick_cpu_temp(rows: &[SensorRow]) -> Option<f32> {
-    let usable: Vec<(String, f32)> = rows
-        .iter()
-        .filter(|r| r.kind.eq_ignore_ascii_case("Temperature"))
-        .filter(|r| r.value.is_finite() && r.value > 0.0 && r.value <= 125.0)
-        .map(|r| (r.name.to_lowercase(), r.value))
-        .filter(|(name, _)| !name.contains("distance") && !name.contains("tjmax"))
+    let usable: Vec<(String, f32)> = usable_temps(rows)
+        .into_iter()
+        .filter(|(name, parent, _)| !is_gpu_sensor(name, parent))
+        .map(|(name, _, v)| (name, v))
         .collect();
 
     let tiers: &[fn(&str) -> bool] = &[
@@ -143,6 +188,41 @@ fn pick_cpu_temp(rows: &[SensorRow]) -> Option<f32> {
         .filter(|(name, _)| name.contains("cpu"))
         .map(|(_, v)| *v)
         .reduce(f32::max)
+}
+
+/// Pick the GPU temperature out of LHM temperature rows, in this order (first tier with a
+/// plausible value wins; within a tier the hottest sensor wins, e.g. two GPUs):
+///   1. `GPU Core` (the headline die temperature every vendor reports)
+///   2. `GPU Hot Spot` (hottest point on the die; runs well above Core, so only a fallback)
+///   3. `GPU Memory Junction` (VRAM; hotter still, last of the named sensors)
+///   4. any other sensor whose name mentions the GPU
+///   5. any temperature sensor owned by GPU hardware, whatever it is called
+/// Only GPU rows ([`is_gpu_sensor`]) are considered, so a CPU/board/drive temperature can
+/// never be read as the GPU's; a row set with no GPU sensor yields `None`, never a guess.
+fn pick_gpu_temp(rows: &[SensorRow]) -> Option<f32> {
+    let usable: Vec<(String, String, f32)> = usable_temps(rows)
+        .into_iter()
+        .filter(|(name, parent, _)| is_gpu_sensor(name, parent))
+        .collect();
+
+    let tiers: &[fn(&str, &str) -> bool] = &[
+        |n, _| n.contains("gpu core"),
+        |n, _| n.contains("hot spot") || n.contains("hotspot"),
+        |n, _| n.contains("memory junction"),
+        |n, _| n.contains("gpu"),
+        |_, p| p.contains("gpu"),
+    ];
+    for tier in tiers {
+        if let Some(v) = usable
+            .iter()
+            .filter(|(name, parent, _)| tier(name, parent))
+            .map(|(_, _, v)| *v)
+            .reduce(f32::max)
+        {
+            return Some(v);
+        }
+    }
+    None
 }
 
 /// `cpu core #1`, `p-core #2`, `core 3` - but not `core max` / `core average`.
@@ -188,15 +268,19 @@ impl Drop for ComGuard {
     }
 }
 
-/// CPU temperature from LibreHardwareMonitor's WMI namespace; see the module docs. Blocking:
+/// CPU and GPU temperature from one probe of LibreHardwareMonitor's WMI namespace; see the
+/// module docs. Blocking:
 /// the namespace connect has no short timeout to set (WMI offers none), and enumeration is
 /// bounded by a per-batch timeout plus an overall deadline, but a wedged WMI service can
 /// still stall the connect - call it off the UI thread, at strip cadence, not per frame.
 /// No `CoInitializeSecurity`: that is process-wide and once-only, and this app deliberately
 /// sets security per connection instead (see brightness.rs), so WebView2 is unaffected.
-pub fn lhm_cpu_temp() -> Lhm {
+pub fn lhm_temps() -> Temps {
     let Some(_com) = ComGuard::init() else {
-        return Lhm::Offline;
+        return Temps {
+            cpu: Lhm::Offline,
+            gpu: Lhm::Offline,
+        };
     };
     // probe_lhm's COM objects are dropped inside it, before the guard uninitialises COM.
     classify(probe_lhm())
@@ -241,7 +325,7 @@ fn probe_lhm() -> Probe {
         svc.ExecQuery(
             &BSTR::from("WQL"),
             &BSTR::from(
-                "SELECT Name, SensorType, Value FROM Sensor WHERE SensorType = 'Temperature'",
+                "SELECT Name, SensorType, Value, Parent FROM Sensor WHERE SensorType = 'Temperature'",
             ),
             WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
             None,
@@ -291,7 +375,15 @@ fn read_row(obj: &IWbemClassObject) -> Option<SensorRow> {
     let kind = get_string(obj, windows::core::w!("SensorType"))
         .unwrap_or_else(|| "Temperature".to_string());
     let value = get_double(obj, windows::core::w!("Value"))? as f32;
-    Some(SensorRow { name, kind, value })
+    // Parent only disambiguates CPU from GPU; a missing one leaves the name to decide,
+    // so it never drops a row the way a missing Name/Value does.
+    let parent = get_string(obj, windows::core::w!("Parent")).unwrap_or_default();
+    Some(SensorRow {
+        name,
+        kind,
+        value,
+        parent,
+    })
 }
 
 fn get_string(obj: &IWbemClassObject, name: PCWSTR) -> Option<String> {
@@ -486,37 +578,83 @@ fn collect_gpu(q: &GpuQuery) -> Option<Vec<(String, f64)>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{classify, pick_cpu_temp, sum_gpu_percent, Lhm, Probe, SensorRow};
+    use super::{
+        classify, pick_cpu_temp, pick_gpu_temp, sum_gpu_percent, Lhm, Probe, SensorRow, Temps,
+    };
 
     fn row(name: &str, value: f32) -> SensorRow {
         SensorRow {
             name: name.to_string(),
             kind: "Temperature".to_string(),
             value,
+            parent: String::new(),
         }
     }
 
     fn kind_row(name: &str, kind: &str, value: f32) -> SensorRow {
         SensorRow {
-            name: name.to_string(),
             kind: kind.to_string(),
-            value,
+            ..row(name, value)
+        }
+    }
+
+    fn parent_row(name: &str, parent: &str, value: f32) -> SensorRow {
+        SensorRow {
+            parent: parent.to_string(),
+            ..row(name, value)
         }
     }
 
     #[test]
     fn classify_maps_each_probe_outcome() {
-        assert_eq!(classify(Probe::ConnectFailed), Lhm::NotInstalled);
-        assert_eq!(classify(Probe::Unavailable), Lhm::Offline);
-        assert_eq!(classify(Probe::Rows(vec![])), Lhm::Offline);
+        // A failed connect/query settles both temperatures together.
+        assert_eq!(
+            classify(Probe::ConnectFailed),
+            Temps {
+                cpu: Lhm::NotInstalled,
+                gpu: Lhm::NotInstalled
+            }
+        );
+        assert_eq!(
+            classify(Probe::Unavailable),
+            Temps {
+                cpu: Lhm::Offline,
+                gpu: Lhm::Offline
+            }
+        );
+        assert_eq!(
+            classify(Probe::Rows(vec![])),
+            Temps {
+                cpu: Lhm::Offline,
+                gpu: Lhm::Offline
+            }
+        );
+        // A row set can split them: one part reported, the other not.
         assert_eq!(
             classify(Probe::Rows(vec![row("GPU Core", 61.0)])),
-            Lhm::Offline,
+            Temps {
+                cpu: Lhm::Offline,
+                gpu: Lhm::Value(61.0)
+            },
             "a GPU temperature is not a CPU temperature"
         );
         assert_eq!(
             classify(Probe::Rows(vec![row("CPU Package", 71.0)])),
-            Lhm::Value(71.0)
+            Temps {
+                cpu: Lhm::Value(71.0),
+                gpu: Lhm::Offline
+            },
+            "a CPU temperature is not a GPU temperature"
+        );
+        assert_eq!(
+            classify(Probe::Rows(vec![
+                row("CPU Package", 71.0),
+                row("GPU Core", 61.0),
+            ])),
+            Temps {
+                cpu: Lhm::Value(71.0),
+                gpu: Lhm::Value(61.0)
+            }
         );
     }
 
@@ -577,6 +715,89 @@ mod tests {
         // A dead package sensor does not hide a live core sensor.
         let rows = vec![row("CPU Package", 0.0), row("Core Max", 66.0)];
         assert_eq!(pick_cpu_temp(&rows), Some(66.0));
+    }
+
+    #[test]
+    fn pick_cpu_never_grabs_a_gpu_sensor() {
+        // By name: none of the GPU sensors is a CPU core, however hot.
+        let rows = vec![
+            row("GPU Core", 99.0),
+            row("GPU Hot Spot", 110.0),
+            row("GPU Memory Junction", 104.0),
+        ];
+        assert_eq!(pick_cpu_temp(&rows), None);
+
+        // By parent: a generically named sensor on GPU hardware is still the GPU's,
+        // even when its name matches a CPU tier.
+        let rows = vec![
+            parent_row("Core Max", "/gpu-nvidia/0", 99.0),
+            parent_row("CPU Core #1", "/atigpu/0", 98.0),
+            row("Core Average", 60.0),
+        ];
+        assert_eq!(pick_cpu_temp(&rows), Some(60.0));
+    }
+
+    #[test]
+    fn pick_gpu_prefers_core_then_hot_spot_then_memory_junction() {
+        let rows = vec![
+            row("GPU Memory Junction", 104.0),
+            row("GPU Hot Spot", 92.0),
+            row("GPU Core", 71.0),
+        ];
+        assert_eq!(pick_gpu_temp(&rows), Some(71.0), "Core is the headline");
+
+        let rows = vec![row("GPU Memory Junction", 104.0), row("GPU Hot Spot", 92.0)];
+        assert_eq!(pick_gpu_temp(&rows), Some(92.0));
+
+        let rows = vec![row("GPU Memory Junction", 104.0)];
+        assert_eq!(pick_gpu_temp(&rows), Some(104.0));
+
+        // Two GPUs: the hottest Core wins.
+        let rows = vec![
+            parent_row("GPU Core", "/gpu-nvidia/0", 71.0),
+            parent_row("GPU Core", "/gpu-nvidia/1", 78.0),
+        ];
+        assert_eq!(pick_gpu_temp(&rows), Some(78.0));
+    }
+
+    #[test]
+    fn pick_gpu_falls_back_to_named_then_parent_owned_sensors() {
+        let rows = vec![row("GPU Temperature", 65.0), row("CPU Package", 90.0)];
+        assert_eq!(pick_gpu_temp(&rows), Some(65.0));
+
+        // A generically named sensor is the GPU's only via its parent hardware.
+        let rows = vec![
+            parent_row("Temperature #1", "/gpu-intel/0", 63.0),
+            parent_row("Temperature #2", "/lpc/nct6798d/0", 45.0),
+        ];
+        assert_eq!(pick_gpu_temp(&rows), Some(63.0));
+    }
+
+    #[test]
+    fn pick_gpu_never_grabs_cpu_board_or_drive_sensors() {
+        let rows = vec![
+            parent_row("CPU Package", "/intelcpu/0", 71.0),
+            parent_row("Core Max", "/amdcpu/0", 82.0),
+            parent_row("Temperature #1", "/lpc/nct6798d/0", 45.0),
+            parent_row("Temperature", "/nvme/0", 40.0),
+        ];
+        assert_eq!(pick_gpu_temp(&rows), None);
+        assert_eq!(pick_gpu_temp(&[]), None);
+    }
+
+    #[test]
+    fn pick_gpu_ignores_non_temperature_and_implausible_values() {
+        let rows = vec![
+            kind_row("GPU Core", "Load", 55.0),
+            row("GPU Core", 0.0),
+            row("GPU Hot Spot", f32::NAN),
+            row("GPU Memory Junction", 200.0),
+        ];
+        assert_eq!(pick_gpu_temp(&rows), None);
+
+        // A dead Core sensor does not hide a live Hot Spot.
+        let rows = vec![row("GPU Core", 0.0), row("GPU Hot Spot", 88.0)];
+        assert_eq!(pick_gpu_temp(&rows), Some(88.0));
     }
 
     fn item(name: &str, value: f64) -> (String, f64) {

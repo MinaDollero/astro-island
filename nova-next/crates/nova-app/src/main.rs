@@ -20,6 +20,7 @@ mod phonelink;
 mod prefs;
 mod psalms;
 mod mini;
+mod notify_gate;
 mod router;
 mod screen;
 mod shot;
@@ -578,8 +579,10 @@ fn drain_bus(a: &Rc<RefCell<App>>) {
                 }
                 // another app's notification: the island's own toast shows it ("App · title: text")
                 if ch == "app-notify" {
-                    // Gaming › Quiet play: no alert toasts while a game is in front
-                    if gaming::QUIET.load(std::sync::atomic::Ordering::Relaxed) {
+                    // the one gate: Do not disturb, gaming silence and the 10 s
+                    // duplicate window decide; dropped means not shown, not
+                    // counted, not queued (notify_gate.rs)
+                    if !notify_gate::should_show(v["app"].as_str().unwrap_or(""), v["title"].as_str().unwrap_or(""), v["body"].as_str().unwrap_or("")) {
                         continue;
                     }
                     if let Some(p) = a.borrow().page.clone() {
@@ -613,6 +616,7 @@ pub fn features_changed(a: &Rc<RefCell<App>>, before: &Value) {
     if now["clipboardHistory"] == false && before["clipboardHistory"] != false {
         s.system.clear_clips();
     }
+    notify_gate::set_do_not_disturb(now["doNotDisturb"] == true);
     s.network.set_enabled(now["netToasts"] == true);
     s.privacy.set_enabled(now["privacyDots"] == true);
     s.downloads.set_enabled(now["downloads"] == true);
@@ -930,13 +934,15 @@ fn run() -> Result<(), String> {
         let bus = bus.clone();
         phonelink::PhoneLink::new(dir.clone(), Arc::new(move |ch, v| bus.event(ch, v)))
     };
-    // the licence (licence.rs): no key stored means no network call at all; with one, a
-    // check at startup and every 6 hours, off the UI thread. State changes re-apply the
+    // the licence (licence.rs): a check at startup and every 6 hours, off the UI
+    // thread — with no key it asks with an empty key, which is how the panel answers
+    // with this machine's free trial. State changes re-apply the
     // gated switches on the window thread through the bus.
     let licence = {
         let bus = bus.clone();
         nova_services::licence::Licence::new(ctx.clone(), Arc::new(move || bus.ui(|a| apply_licence(a))))
     };
+    notify_gate::set_do_not_disturb(features.bool("doNotDisturb"));
     if features.bool("phoneLink") && nova_services::licence::allowed("phonelink") {
         phone_link.set_enabled(true);
     }

@@ -90,6 +90,8 @@ impl Glass {
         v["noAnimations"] = json!(p.no_animations);
         v["glassFreeze"] = json!(p.glass_freeze);
         v["saver"] = json!(self.saver_on);
+        // one-click reaches the island only when switched on AND the licence map opens it
+        v["oneClick"] = json!(v["oneClick"] == true && nova_services::licence::allowed("oneclick"));
         v
     }
 

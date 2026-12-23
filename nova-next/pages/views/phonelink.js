@@ -42,9 +42,8 @@
         <button class="phone-btn" id="phone-newcode">New code</button>
       </div>
       <div class="phone-paired" id="phone-paired" hidden>
-        <span id="phone-paired-txt"></span>
+        <div id="phone-list-phones"></div>
         <button class="phone-btn" id="phone-repair">Pair another phone</button>
-        <button class="phone-btn" id="phone-unpair">Unpair</button>
       </div>
       <div class="phone-list" id="phone-list"></div>
     </div>`;
@@ -64,9 +63,9 @@
   function stateText(s) {
     switch (s.state) {
       case 'unpaired': return 'Nothing paired yet';
-      case 'never-seen': return `Paired with ${s.paired.name} — nothing received since the app started`;
+      case 'never-seen': return `Paired with ${(s.phones || []).map((p) => p.name).join(', ')} — nothing received since the app started`;
       case 'connected': return `Connected — last message ${time(s.lastSeen)}`;
-      case 'silent': return `Paired with ${s.paired.name} — silent since ${dayTime(s.lastSeen)}; the phone may be off this network`;
+      case 'silent': return `Paired — silent since ${dayTime(s.lastSeen)}; the phone may be off this network`;
       default: return 'Off';
     }
   }
@@ -89,7 +88,13 @@
         ? `This PC: <b>${esc(addr)}</b> · port ${snap.port}`
         : 'No LAN address found — is this PC on Wi-Fi or Ethernet?';
     } else if (snap.paired) {
-      el('phone-paired-txt').textContent = snap.paired.name;
+      // several phones: each named, each with its own on/off and unpair
+      el('phone-list-phones').innerHTML = (snap.phones || []).map((p) => `
+        <div class="phone-one">
+          <span class="phone-one-name">${esc(p.name)}${p.enabled ? '' : ' (silenced)'}</span>
+          <button class="phone-btn" data-phone-toggle="${esc(p.name)}" data-on="${p.enabled ? '0' : '1'}">${p.enabled ? 'Silence' : 'Unsilence'}</button>
+          <button class="phone-btn" data-phone-unpair="${esc(p.name)}">Unpair</button>
+        </div>`).join('');
     }
     const list = el('phone-list');
     if (!snap.notifications.length) {
@@ -97,7 +102,7 @@
     } else {
       list.innerHTML = snap.notifications.map((n) => `
         <div class="phone-notif">
-          <div class="phone-notif-head"><b>${esc(n.app || 'Phone')}</b><span>${dayTime(n.when || n.recv)}</span></div>
+          <div class="phone-notif-head"><b>${esc(n.app || 'Phone')}</b><span>${esc(n.phone || '')} · ${dayTime(n.when || n.recv)}</span></div>
           ${n.title ? `<div class="phone-notif-title">${esc(n.title)}</div>` : ''}
           ${n.text ? `<div class="phone-notif-text">${esc(n.text)}</div>` : ''}
         </div>`).join('');
@@ -135,9 +140,11 @@
     pairing = true;
     bridge.phoneLinkPairCode().then(apply).catch(() => {});
   });
-  el('phone-unpair').addEventListener('click', () => {
-    pairing = true;
-    bridge.phoneLinkUnpair().then((s) => { apply(s); openPage(); }).catch(() => {});
+  el('phone-list-phones').addEventListener('click', (e) => {
+    const t = e.target.closest('[data-phone-toggle]');
+    const u = e.target.closest('[data-phone-unpair]');
+    if (t) bridge.phoneLinkPhoneToggle?.(t.dataset.phoneToggle, t.dataset.on === '1').then(apply).catch(() => {});
+    if (u) bridge.phoneLinkUnpair(u.dataset.phoneUnpair).then((s) => { apply(s); if (!s.phones?.length) openPage(); }).catch(() => {});
   });
   el('phone-clear').addEventListener('click', () => {
     bridge.phoneLinkClear().then(apply).catch(() => {});
@@ -153,7 +160,7 @@
       kind: 'phone',
       badge: n.app || 'Phone',
       html: `${n.title ? `<b>${esc(n.title)}</b>` : ''}${n.text ? `<div>${esc(n.text)}</div>` : ''}`,
-      ref: 'Phone Link',
+      ref: n.phone ? `Phone Link · ${n.phone}` : 'Phone Link',
       ms: 8000,
     });
   });

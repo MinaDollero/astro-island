@@ -1,6 +1,11 @@
-//! System status (system.js): CPU / RAM, clipboard history (memory only), weather, and the place
+//! System status (system.js): CPU / RAM, clipboard history, weather, and the place
 //! (a city picked in Settings, else the IP location, else the time zone's capital), shared with the
 //! weather.
+//!
+//! Clipboard history is sensitive text: it is kept only in a local file in the app-data folder
+//! (`clips-history.json`, pins in `clips-pinned.json`), never uploaded, synced or logged, and
+//! private copies are never read at all. Clearing the history (or turning the feature off)
+//! empties the history file; pinned clips stay, on this PC only, until they are unpinned.
 use std::sync::{atomic::{AtomicU64, Ordering}, Arc, Mutex};
 
 use nova_core::http;
@@ -8,10 +13,71 @@ use serde_json::{json, Value};
 
 use crate::ctx::{now_ms, Ctx, Wake};
 
-const MAX_CLIPS: usize = 8;
-// pinned clips (1.8.3): kept on top and on disk, never pushed out by new copies
+/// Unpinned history kept, newest first; older clips fall off the end.
+const MAX_CLIPS: usize = 50;
+// pinned clips (1.8.3): kept on top and on disk, never pushed out by new copies or by clearing
+// the history. At most MAX_PINS are pinned at once: pinning one more demotes the oldest pin
+// back into the history instead of dropping its text.
 const MAX_PINS: usize = 10;
 const PINS_FILE: &str = "clips-pinned.json";
+const HISTORY_FILE: &str = "clips-history.json";
+/// A clip bigger than this (UTF-8 bytes) stays in memory for the session but is not written to
+/// the history file, so one huge copy can't bloat it (50 x 256 KiB worst case). Pins are the
+/// user's explicit choice to keep a clip and keep the old behaviour: no size cap in the pins file.
+const MAX_CLIP_BYTES: usize = 256 * 1024;
+
+/// Puts `text` at the front of the history (moving it there if already present), capped.
+fn push_clip(clips: &mut Vec<String>, text: String) {
+    clips.retain(|c| *c != text);
+    clips.insert(0, text);
+    clips.truncate(MAX_CLIPS);
+}
+
+/// A saved clip list cleaned up on load: strings only, no blanks, no duplicates, nothing in
+/// `exclude`, nothing over `max_bytes` (when set), at most `cap`, order kept.
+fn clean_clips(v: Option<Value>, cap: usize, max_bytes: Option<usize>, exclude: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if let Some(a) = v.as_ref().and_then(Value::as_array) {
+        for t in a.iter().filter_map(Value::as_str) {
+            if out.len() >= cap {
+                break;
+            }
+            if t.trim_matches(crate::smartclip::js_space).is_empty()
+                || max_bytes.is_some_and(|m| t.len() > m)
+                || exclude.iter().any(|e| e == t)
+                || out.iter().any(|e| e == t)
+            {
+                continue;
+            }
+            out.push(t.to_string());
+        }
+    }
+    out
+}
+
+/// The history as written to disk: capped, with oversized clips left in memory only.
+fn history_for_disk(clips: &[String]) -> Vec<String> {
+    clips.iter().filter(|c| c.len() <= MAX_CLIP_BYTES).take(MAX_CLIPS).cloned().collect()
+}
+
+/// Pins `text`: out of the history, to the front of the pins; a pin pushed past MAX_PINS is
+/// demoted to the front of the history, never dropped.
+fn pin_into(pins: &mut Vec<String>, clips: &mut Vec<String>, text: String) {
+    clips.retain(|c| *c != text);
+    pins.retain(|c| *c != text);
+    pins.insert(0, text);
+    if pins.len() > MAX_PINS {
+        for old in pins.split_off(MAX_PINS).into_iter().rev() {
+            push_clip(clips, old);
+        }
+    }
+}
+
+/// Unpins `text`: back to the front of the history.
+fn unpin_into(pins: &mut Vec<String>, clips: &mut Vec<String>, text: String) {
+    pins.retain(|c| *c != text);
+    push_clip(clips, text);
+}
 const WEATHER_FRESH: f64 = 3.0 * 60.0 * 60.0 * 1000.0;
 const DAY: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
 // after a failure: 2, 5, then every 15 minutes
@@ -93,9 +159,17 @@ impl System {
     pub fn new(ctx: Ctx) -> Arc<System> {
         let store = ctx.store();
         let weather = store.load("weather-cache.json").filter(|s| now_ms() - s["at"].as_f64().unwrap_or(0.0) < WEATHER_FRESH).map(|s| s["weather"].clone());
-        let pins = store.load(PINS_FILE).and_then(|v| v.as_array().map(|a| a.iter().filter_map(|t| t.as_str().map(str::to_string)).take(MAX_PINS).collect())).unwrap_or_default();
+        let pins = clean_clips(store.load(PINS_FILE), MAX_PINS, None, &[]);
+        // History survives a restart (local file only). With the feature off it is not loaded
+        // and the file is emptied, as turning it off in Settings clears it (main.rs); pins stay.
+        let clips = if ctx.on("clipboardHistory") {
+            clean_clips(store.load(HISTORY_FILE), MAX_CLIPS, Some(MAX_CLIP_BYTES), &pins)
+        } else {
+            let _ = store.save(HISTORY_FILE, &json!(Vec::<String>::new()));
+            Vec::new()
+        };
         let st = State {
-            clips: Vec::new(),
+            clips,
             pins,
             last_clip: nova_sys::clip::read_text(),
             smart: None,
@@ -148,7 +222,11 @@ impl System {
         }
     }
 
-    // ---- clipboard (kept in memory only; may contain sensitive text) ----
+    // ---- clipboard (local file only, never uploaded/synced/logged; may contain sensitive text) ----
+    /// Writes the unpinned history to `clips-history.json` in the app-data folder.
+    fn save_history(&self, disk: Vec<String>) {
+        let _ = self.ctx.store().save(HISTORY_FILE, &json!(disk));
+    }
     /// A new copy (the bridge's clipboard counter moved). Private copies are never read.
     pub fn clipboard_changed(&self, is_private: bool) {
         if is_private {
@@ -175,11 +253,10 @@ impl System {
         if st.pins.contains(&text) {
             return; // already on top, pinned
         }
-        st.clips.retain(|c| *c != text);
-        st.clips.insert(0, text);
-        st.clips.truncate(MAX_CLIPS);
-        let list = Self::listing(&st);
+        push_clip(&mut st.clips, text);
+        let (list, disk) = (Self::listing(&st), history_for_disk(&st.clips));
         drop(st);
+        self.save_history(disk);
         self.ctx.send("clipboard", list);
     }
 
@@ -210,25 +287,23 @@ impl System {
         Self::entries(&st).get(i).map(|(c, _)| Value::String(c.clone())).unwrap_or(Value::Null)
     }
 
-    /// Pins or unpins clip `i`. Pins are saved on this PC (the user chose to keep them).
+    /// Pins or unpins clip `i`. Pins are saved on this PC (the user chose to keep them) and
+    /// survive clearing the history; they leave the pins file only by being unpinned (or demoted
+    /// back into the history when an eleventh clip is pinned). Both files are saved.
     pub fn pin_clip(&self, i: usize, on: bool) {
         let mut st = self.st.lock().unwrap();
         let Some((text, pinned)) = Self::entries(&st).get(i).cloned() else { return };
         if on && !pinned {
-            st.pins.insert(0, text.clone());
-            st.pins.truncate(MAX_PINS);
-            st.clips.retain(|c| *c != text);
+            pin_into(&mut st.pins, &mut st.clips, text);
         } else if !on && pinned {
-            st.pins.retain(|c| *c != text);
-            st.clips.retain(|c| *c != text);
-            st.clips.insert(0, text);
-            st.clips.truncate(MAX_CLIPS);
+            unpin_into(&mut st.pins, &mut st.clips, text);
         } else {
             return;
         }
-        let _ = self.ctx.store().save(PINS_FILE, &json!(st.pins));
-        let list = Self::listing(&st);
+        let (list, pins, disk) = (Self::listing(&st), st.pins.clone(), history_for_disk(&st.clips));
         drop(st);
+        let _ = self.ctx.store().save(PINS_FILE, &json!(pins));
+        self.save_history(disk);
         self.ctx.send("clipboard", list);
     }
 
@@ -244,25 +319,44 @@ impl System {
     }
 
     pub fn copy_clip(&self, i: usize) {
+        self.copy_clip_at(i);
+    }
+
+    /// Paste as plain text: the clip's text alone goes on the clipboard. `write_text` empties
+    /// the clipboard and sets CF_UNICODETEXT only, so no formatting, HTML or files ride along
+    /// for the paste that follows. (A plain copy of a history clip already stored only text;
+    /// this is the explicit, labelled action.) Reorders and saves like a normal copy.
+    pub fn copy_clip_plain(&self, i: usize) {
+        self.copy_clip_at(i);
+    }
+
+    fn copy_clip_at(&self, i: usize) {
         let mut st = self.st.lock().unwrap();
         let Some((text, pinned)) = Self::entries(&st).get(i).cloned() else { return };
         st.last_clip = text.clone();
         nova_sys::clip::write_text(&text);
-        if !pinned {
-            st.clips.retain(|c| *c != text);
-            st.clips.insert(0, text);
-        }
+        let disk = if pinned {
+            None // pins keep their place; nothing to save
+        } else {
+            push_clip(&mut st.clips, text);
+            Some(history_for_disk(&st.clips))
+        };
         let list = Self::listing(&st);
         drop(st);
+        if let Some(disk) = disk {
+            self.save_history(disk);
+        }
         self.ctx.send("clipboard", list);
     }
 
-    /// Clears the history; pinned clips stay until they're unpinned.
+    /// Clears the history and empties its file; pinned clips stay (in memory and in the pins
+    /// file) until they're unpinned. Turning clipboardHistory off lands here too (main.rs).
     pub fn clear_clips(&self) {
         let mut st = self.st.lock().unwrap();
         st.clips.clear();
         let list = Self::listing(&st);
         drop(st);
+        self.save_history(Vec::new());
         self.ctx.send("clipboard", list);
     }
 
@@ -419,3 +513,79 @@ impl System {
     }
 }
 
+#[cfg(test)]
+mod clip_tests {
+    use super::*;
+
+    fn v(items: &[&str]) -> Option<Value> {
+        Some(json!(items))
+    }
+
+    #[test]
+    fn history_caps_at_50_and_recopy_moves_to_front() {
+        let mut clips = Vec::new();
+        for i in 0..60 {
+            push_clip(&mut clips, format!("clip {i}"));
+        }
+        assert_eq!(clips.len(), MAX_CLIPS);
+        assert_eq!(clips[0], "clip 59");
+        assert_eq!(clips[MAX_CLIPS - 1], "clip 10");
+        push_clip(&mut clips, "clip 20".into());
+        assert_eq!(clips.len(), MAX_CLIPS);
+        assert_eq!(clips[0], "clip 20");
+        assert_eq!(clips.iter().filter(|c| *c == "clip 20").count(), 1);
+    }
+
+    #[test]
+    fn load_cleans_dedups_excludes_pins_and_skips_huge() {
+        let huge = "x".repeat(MAX_CLIP_BYTES + 1);
+        let saved = Some(json!(["newest", "pinned one", "newest", "  ", 7, huge, "older"]));
+        let pins = vec!["pinned one".to_string()];
+        assert_eq!(clean_clips(saved, MAX_CLIPS, Some(MAX_CLIP_BYTES), &pins), ["newest", "older"]);
+        // a file that is not a list, or missing, loads as empty
+        assert!(clean_clips(Some(json!({ "a": 1 })), MAX_CLIPS, Some(MAX_CLIP_BYTES), &[]).is_empty());
+        assert!(clean_clips(None, MAX_CLIPS, Some(MAX_CLIP_BYTES), &[]).is_empty());
+        // the cap applies on load too, keeping the newest
+        let many: Vec<String> = (0..60).map(|i| format!("c{i}")).collect();
+        let loaded = clean_clips(Some(json!(many)), MAX_CLIPS, Some(MAX_CLIP_BYTES), &[]);
+        assert_eq!(loaded.len(), MAX_CLIPS);
+        assert_eq!(loaded[0], "c0");
+        assert_eq!(loaded[MAX_CLIPS - 1], "c49");
+    }
+
+    #[test]
+    fn disk_skips_huge_but_keeps_the_rest_in_order() {
+        let huge = "y".repeat(MAX_CLIP_BYTES + 1);
+        let at_cap = "z".repeat(MAX_CLIP_BYTES);
+        let clips = vec!["a".to_string(), huge, at_cap.clone(), "b".to_string()];
+        assert_eq!(history_for_disk(&clips), ["a", at_cap.as_str(), "b"]);
+        assert!(history_for_disk(&[]).is_empty());
+    }
+
+    #[test]
+    fn pins_never_fall_off_history_or_clear() {
+        let mut pins: Vec<String> = Vec::new();
+        let mut clips: Vec<String> = Vec::new();
+        for i in 0..MAX_PINS {
+            pin_into(&mut pins, &mut clips, format!("pin {i}"));
+        }
+        assert_eq!(pins.len(), MAX_PINS);
+        // 50 fresh copies push history around; the pins are untouched
+        for i in 0..60 {
+            push_clip(&mut clips, format!("fresh {i}"));
+        }
+        assert_eq!(pins.len(), MAX_PINS);
+        assert_eq!(pins[0], format!("pin {}", MAX_PINS - 1));
+        // pinning an eleventh demotes the oldest pin into the history, text kept
+        pin_into(&mut pins, &mut clips, "pin new".into());
+        assert_eq!(pins.len(), MAX_PINS);
+        assert_eq!(pins[0], "pin new");
+        assert_eq!(clips[0], "pin 0");
+        // unpinning returns it to the front of the history
+        unpin_into(&mut pins, &mut clips, "pin new".into());
+        assert_eq!(pins.len(), MAX_PINS - 1);
+        assert_eq!(clips[0], "pin new");
+        // pins load deduped and capped, with no size cap
+        assert_eq!(clean_clips(v(&["a", "a", "b"]), MAX_PINS, None, &[]), ["a", "b"]);
+    }
+}

@@ -4,12 +4,16 @@
 //! browser's address bar. Commands (the same text as the C# helper's stdin):
 //!   toggle | next | prev | seek <sec> | vol <0-1> | mute | bright <0-100>
 //!   | pauseapp <appId> | playapp <appId> | seekapp <appId> <sec>
+//!   | pickapp<TAB><appId> (the source picker: show/control that session, not Windows'
+//!     current one; bare `pickapp` is Auto again). App ids may contain spaces, hence the tab.
 //! A line goes out right after a command, so the island sees the effect at once.
 pub mod admute;
 pub mod apps;
 pub mod appwin;
 pub mod audio;
 pub mod clip;
+pub mod diagnostics;
+pub mod bluetooth;
 pub mod brightness;
 pub mod gaming_stats;
 pub mod icons;
@@ -47,6 +51,14 @@ struct State {
     bright: i64,
     /// auto-mute ads (admute.rs), off until main says the feature is on
     admute: admute::AdMute,
+    /// the source picker's chosen session (its AppUserModelId), None for Auto. While set
+    /// and present, it is what the line shows and toggle/next/prev/seek act on, ahead of
+    /// Windows' current session and of VLC/the local players.
+    picked: Option<String>,
+    /// when the pick last vanished and which app it was: pickedGone/pickedGoneApp ride
+    /// the line until then, so the page can say the source fell back to Auto.
+    picked_gone_until: Option<Instant>,
+    picked_gone_app: String,
 }
 
 fn number(s: &str) -> Option<f64> {
@@ -70,6 +82,24 @@ fn handle(st: &mut State, cmd: &str, emit: &dyn Fn(String)) {
         let apps: Vec<(String, String)> = f.chunks(2).map(|c| (c[0].to_string(), c.get(1).unwrap_or(&"").to_string())).collect();
         let on: Vec<String> = appwin::running(&apps).iter().map(|id| json::quote(id)).collect();
         emit(format!("{{\"running\":[{}]}}", on.join(",")));
+        return;
+    }
+    // the source picker: `pickapp<TAB><appId>` pins that session, bare `pickapp` (the page
+    // sends `pickapp<TAB>` for Auto, which the caller's trim reduces to this) is Auto again.
+    // The tick right after a command reports the new pick, so the page sees it at once.
+    if cmd == "pickapp" {
+        st.picked = None;
+        st.picked_gone_until = None;
+        return;
+    }
+    if let Some(id) = cmd.strip_prefix("pickapp").and_then(|r| r.strip_prefix(TAB)) {
+        if media::valid_pick_id(id) {
+            st.picked = Some(id.to_string());
+            st.picked_gone_until = None;
+            // a pick outranks a shown VLC/local player from this moment, not just next tick
+            st.vlc_shown = false;
+            st.player_shown = false;
+        }
         return;
     }
     // auto-mute ads: main sends this at startup and whenever the Settings switch changes;
@@ -106,6 +136,24 @@ fn handle(st: &mut State, cmd: &str, emit: &dyn Fn(String)) {
         ["bright", v] if v.bytes().all(|b| b.is_ascii_digit()) && !v.is_empty() => {
             st.bright = v.parse::<i64>().unwrap_or(0).min(100);
             brightness::set(st.bright);
+        }
+        // a picked source takes the transport, ahead of VLC/the players and of Windows'
+        // current session. If it has just vanished the command does nothing rather than
+        // landing on whatever is current; the tick right after clears the pick, falls
+        // back to Auto and flags pickedGone for the page's note.
+        [c @ ("toggle" | "next" | "prev")] if st.picked.is_some() => {
+            if let Some(s) = st.picked.as_deref().and_then(|id| media::find_other(st.mgr.as_ref(), id)) {
+                match *c {
+                    "toggle" => media::wait(s.TryTogglePlayPauseAsync(), 3000),
+                    "next" => media::wait(s.TrySkipNextAsync(), 3000),
+                    _ => media::wait(s.TrySkipPreviousAsync(), 3000),
+                };
+            }
+        }
+        ["seek", sec] if st.picked.is_some() => {
+            if let (Some(s), Some(sec)) = (st.picked.as_deref().and_then(|id| media::find_other(st.mgr.as_ref(), id)), number(sec)) {
+                media::wait(s.TryChangePlaybackPositionAsync(media::ticks(sec)), 3000);
+            }
         }
         [c @ ("toggle" | "next" | "prev")] if st.vlc_shown => st.vlc.command(c),
         [c @ ("toggle" | "next" | "prev")] if st.player_shown => st.players.command(c),
@@ -158,7 +206,7 @@ pub fn start_every(emit: impl Fn(String) + Send + 'static, tick_ms: u64) -> Send
                 emit("{\"error\":\"smtc-unavailable\"}".into());
             }
             let bright = brightness::get();
-            let mut st = State { mgr, vlc: vlc::Vlc::new(), vlc_shown: false, players: players::Players::new(), player_shown: false, bright, admute: admute::AdMute::default() };
+            let mut st = State { mgr, vlc: vlc::Vlc::new(), vlc_shown: false, players: players::Players::new(), player_shown: false, bright, admute: admute::AdMute::default(), picked: None, picked_gone_until: None, picked_gone_app: String::new() };
             let bright_ok = bright >= 0;
             let mut omni = omni::Omni::new();
             let tabs = tabs::Tabs::spawn();
@@ -189,7 +237,31 @@ pub fn start_every(emit: impl Fn(String) + Send + 'static, tick_ms: u64) -> Send
 
                 let mut o = Line::new();
                 let mut admute_fed = false;
-                let session = media::current_other(st.mgr.as_ref());
+                // every session but our own, for the source picker; the shown one is the
+                // pick while it exists, else Auto (media::decide). A snapshot that could
+                // not be read keeps the pick and falls back to the old current_other path
+                // for this tick, rather than declaring the pick gone on a transient error.
+                let entries = media::snapshot(st.mgr.as_ref(), st.picked.as_deref());
+                let metas: Vec<media::SessionMeta> = entries.as_ref().map(|v| v.iter().map(|e| e.meta()).collect()).unwrap_or_default();
+                let decision = entries.as_ref().map(|_| media::decide(st.picked.as_deref(), &metas));
+                if decision.is_some_and(|d| d.picked_gone) {
+                    // the picked app closed: back to Auto, with pickedGone on the line for
+                    // a few seconds so the page can note it in the picker row
+                    st.picked_gone_app = st.picked.take().unwrap_or_default();
+                    st.picked_gone_until = Some(Instant::now() + Duration::from_secs(6));
+                }
+                let shown_idx = decision.and_then(|d| d.shown);
+                let auto_idx = media::decide(None, &metas).shown;
+                let fallback = if entries.is_none() { media::current_other(st.mgr.as_ref()) } else { None };
+                let session_playing = shown_idx
+                    .and_then(|i| entries.as_ref().and_then(|v| v.get(i)))
+                    .map(|e| e.playing)
+                    .unwrap_or_else(|| fallback.as_ref().is_some_and(media::playing));
+                let has_session = shown_idx.is_some() || fallback.is_some();
+                // a held pick suppresses the VLC/local-player takeover outright: the user
+                // chose this source, so a playing VLC must not steal the island (or its
+                // buttons) from a paused picked session
+                let pick_holds = st.picked.is_some();
                 // VLC (no media session): shown while it plays and the session isn't playing,
                 // or paused with no session at all
                 // (1.8.3) a player that was shown and is now paused stays shown until something
@@ -198,23 +270,24 @@ pub fn start_every(emit: impl Fn(String) + Send + 'static, tick_ms: u64) -> Send
                 let mut vlc_playing = false;
                 let (vlc_was, player_was) = (st.vlc_shown, st.player_shown);
                 st.vlc_shown = false;
-                if st.vlc.find() {
+                if !pick_holds && st.vlc.find() {
                     vlc_playing = st.vlc.playing();
-                    let session_playing = session.as_ref().is_some_and(media::playing);
-                    st.vlc_shown = if vlc_playing { !session_playing } else { session.is_none() || (vlc_was && !session_playing) };
+                    st.vlc_shown = if vlc_playing { !session_playing } else { !has_session || (vlc_was && !session_playing) };
                 }
                 // AIMP, Winamp, MPC-HC: the same rule, when VLC isn't the one shown
                 let mut player = None;
                 st.player_shown = false;
-                if !st.vlc_shown {
+                if !pick_holds && !st.vlc_shown {
                     if let Some(now) = st.players.find() {
-                        let session_playing = session.as_ref().is_some_and(media::playing);
-                        st.player_shown = if now.playing { !session_playing } else { session.is_none() || (player_was && !session_playing) };
+                        st.player_shown = if now.playing { !session_playing } else { !has_session || (player_was && !session_playing) };
                         player = Some(now);
                     }
                     if !st.player_shown {
                         st.players.clear();
                     }
+                }
+                if pick_holds {
+                    st.players.clear();
                 }
                 if let (true, Some(p)) = (st.player_shown, player.as_ref()) {
                     o = o.bool("has", true).str("title", &p.title).str("artist", &p.artist).str("album", "").str("app", p.app).bool("playing", p.playing).num("pos", json::round(p.pos, 2)).num("dur", json::round(p.dur, 2));
@@ -232,10 +305,25 @@ pub fn start_every(emit: impl Fn(String) + Send + 'static, tick_ms: u64) -> Send
                         o = o.str("thumb", "");
                     }
                     thumb_ok = true;
-                } else if let Some(s) = session.as_ref() {
-                    let i = media::info(s);
+                } else if has_session {
+                    // the shown session: the pick (or Auto) from the snapshot, reusing its
+                    // fetched properties for title/artist/artwork; the fallback session
+                    // only on a tick whose snapshot could not be read
+                    let shown_entry = shown_idx.and_then(|idx| entries.as_ref().and_then(|v| v.get(idx)));
+                    let i = match (shown_entry, fallback.as_ref()) {
+                        (Some(e), _) => media::info_entry(e),
+                        (None, Some(s)) => media::info(s),
+                        (None, None) => unreachable!("has_session checked above"),
+                    };
                     admute_fed = true;
-                    st.admute.observe(Some(admute::Meta { app: i.app.clone(), title: i.title.clone(), artist: i.artist.clone(), dur: i.dur, pos: i.pos, playing: i.playing }));
+                    // auto-mute ads keeps watching the Auto/current session it always
+                    // watched, even while the island shows a different picked source
+                    let auto_info = match (entries.as_ref(), auto_idx) {
+                        (Some(v), Some(ai)) if Some(ai) != shown_idx => v.get(ai).map(media::info_entry),
+                        _ => None,
+                    };
+                    let a = auto_info.as_ref().unwrap_or(&i);
+                    st.admute.observe(Some(admute::Meta { app: a.app.clone(), title: a.title.clone(), artist: a.artist.clone(), dur: a.dur, pos: a.pos, playing: a.playing }));
                     o = o.bool("has", true).str("title", &i.title).str("artist", &i.artist).str("album", &i.album).str("app", &i.app).bool("playing", i.playing).num("pos", json::round(i.pos, 2)).num("dur", json::round(i.dur, 2));
                     // browsers publish the thumbnail after the title, so keep retrying for ~10 s
                     let key = format!("{}|{}|{}", i.title, i.artist, i.app);
@@ -259,6 +347,46 @@ pub fn start_every(emit: impl Fn(String) + Send + 'static, tick_ms: u64) -> Send
                     o = o.bool("has", false);
                     last_key = None;
                 }
+
+                // the source picker's list, on every line whatever is shown (a VLC/local
+                // player included, so a session can be picked over it): app + what it is
+                // playing, Windows-current and picked marked. Titles are clipped for the
+                // list only; the shown track's own title above is whole.
+                let clip = |s: &str| -> &str {
+                    match s.char_indices().nth(160) {
+                        Some((at, _)) => &s[..at],
+                        None => s,
+                    }
+                };
+                let sessions_json = format!(
+                    "[{}]",
+                    entries
+                        .as_ref()
+                        .map(|v| {
+                            v.iter()
+                                .take(16)
+                                .map(|e| {
+                                    format!(
+                                        "{{\"app\":{},\"title\":{},\"artist\":{},\"playing\":{},\"current\":{},\"picked\":{}}}",
+                                        json::quote(&e.app),
+                                        json::quote(clip(&e.title)),
+                                        json::quote(clip(&e.artist)),
+                                        e.playing,
+                                        e.current,
+                                        st.picked.as_deref() == Some(e.app.as_str())
+                                    )
+                                })
+                                .collect::<Vec<_>>()
+                                .join(",")
+                        })
+                        .unwrap_or_default()
+                );
+                let picked_gone = st.picked_gone_until.is_some_and(|until| Instant::now() < until);
+                o = o
+                    .raw("sessions", &sessions_json)
+                    .str("picked", st.picked.as_deref().unwrap_or(""))
+                    .bool("pickedGone", picked_gone)
+                    .str("pickedGoneApp", if picked_gone { &st.picked_gone_app } else { "" });
 
                 if !admute_fed {
                     // a local player is shown, or no session: nothing known about the browser,

@@ -38,9 +38,13 @@ contextBridge.exposeInMainWorld('prefs', {
   pluginSet: (id, key, value) => ipcRenderer.send('plugin-setting', id, key, value),
   onShowPage: on('show-page'),
   gamingStats: () => ipcRenderer.invoke('gaming-stats'),
+  bluetooth: () => ipcRenderer.invoke('bluetooth-get'),
+  bluetoothAction: (id, connect) => ipcRenderer.invoke('bluetooth-action', { id, connect }),
   gamingGamesPick: () => ipcRenderer.invoke('gaming-games-pick'),
   licence: () => ipcRenderer.invoke('licence-get'),
   licenceActivate: (key) => ipcRenderer.invoke('licence-activate', key),
   licenceRemove: () => ipcRenderer.invoke('licence-remove'),
   onLicence: on('licence'),
+  diagnostics: (state) => ipcRenderer.invoke('diagnostics-run', state),
+  copyText: (t) => ipcRenderer.send('copy-text', t),
 });

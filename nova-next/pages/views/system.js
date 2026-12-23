@@ -62,8 +62,18 @@
 
   // Clipboard history (1.8): pinned clips first and kept, each clip one line; the full view shows
   // a long or many-line clip whole, to read, copy or pin. Click a line to copy it, as in 1.7.
+  // History persists locally (clips-history.json in the app-data folder, system.rs) and is
+  // searched here in the page only: the query never leaves the island, and filtering keeps each
+  // clip's original index so copy / plain / pin / full still act on the right clip.
   const clipList = $('#clip-list');
   const clipCard = clipList.closest('.clips');
+  const clipSearch = document.createElement('label');
+  clipSearch.className = 'search clip-search';
+  clipSearch.innerHTML = '<svg class="s" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>' +
+    '<input id="clip-search" type="text" placeholder="Search clipboard" aria-label="Search clipboard history" spellcheck="false" autocomplete="off">';
+  clipCard.insertBefore(clipSearch, clipList);
+  const clipQueryEl = clipSearch.querySelector('input');
+  let clipQuery = '';
   const ICON_PIN = '<svg class="s" viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>';
   const ICON_OPEN = '<svg class="s" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>';
   const ICON_BACK = '<svg class="s" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>';
@@ -80,6 +90,7 @@
     `<div class="clip-full-head"><button class="mini-btn" data-act="back" aria-label="Back to the list">${ICON_BACK}</button>` +
     '<span class="clip-full-meta"></span>' +
     `<button class="mini-btn" data-act="pin" aria-label="Pin">${ICON_PIN}</button>` +
+    '<button class="clip-plain-btn" data-act="plain" title="Copy as plain text — text only, no formatting, ready to paste">Plain</button>' +
     `<button class="mini-btn" data-act="copy" aria-label="Copy">${ICON_COPY}</button></div>` +
     '<div class="clip-full-text" dir="auto"></div>';
   clipCard.append(full);
@@ -130,18 +141,31 @@
     if (!act) { closeFull(); return; }
     if (act === 'back') closeFull();
     if (act === 'copy' && fullAt >= 0) { bridge.system.copyClip(fullAt); full.classList.add('copied'); setTimeout(() => full.classList.remove('copied'), 900); }
+    if (act === 'plain' && fullAt >= 0) { bridge.system.plainClip?.(fullAt); full.classList.add('copied'); setTimeout(() => full.classList.remove('copied'), 900); }
     if (act === 'pin' && fullAt >= 0) { const c = clipsNow[fullAt]; bridge.system.pinClip?.(fullAt, !c.pinned); closeFull(); }
   });
 
-  function renderClips(clips) {
-    clipsNow = (clips || []).map(asClip);
-    if (!full.hidden) closeFull();
+  // The list as filtered by the search box. Each row keeps its clip's original index `i`
+  // (pins first, then history), so every action below hits the right clip while filtered.
+  // Search runs over the preview text the page holds (first 300 characters of each clip).
+  function paintClips() {
     clipList.innerHTML = '';
     if (!clipsNow.length) {
       clipList.innerHTML = '<div class="clip-empty">Copied text shows up here</div>';
       return;
     }
-    clipsNow.forEach((c, i) => {
+    const q = clipQuery.trim().toLowerCase().replace(/\s+/g, ' ');
+    const shown = clipsNow
+      .map((c, i) => ({ c, i }))
+      .filter(({ c }) => !q || c.text.toLowerCase().replace(/\s+/g, ' ').includes(q));
+    if (!shown.length) {
+      const none = document.createElement('div');
+      none.className = 'clip-empty';
+      none.textContent = `No clips match “${clipQuery.trim()}”`;
+      clipList.append(none);
+      return;
+    }
+    shown.forEach(({ c, i }) => {
       const row = document.createElement('div');
       row.className = `clip-row${c.pinned ? ' pinned' : ''}`;
       const b = document.createElement('button');
@@ -158,16 +182,44 @@
       const tools = document.createElement('span');
       tools.className = 'clip-tools';
       if (c.long) tools.insertAdjacentHTML('beforeend', `<button class="mini-btn" data-act="open" aria-label="Show all" title="Show all">${ICON_OPEN}</button>`);
+      tools.insertAdjacentHTML('beforeend', '<button class="clip-plain-btn" data-act="plain" title="Copy as plain text — text only, no formatting, ready to paste">Plain</button>');
       tools.insertAdjacentHTML('beforeend', `<button class="mini-btn pin" data-act="pin" aria-label="${c.pinned ? 'Unpin' : 'Pin'}" title="${c.pinned ? 'Unpin' : 'Pin'}">${ICON_PIN}</button>`);
       tools.addEventListener('click', (e) => {
-        const act = e.target.closest('[data-act]')?.dataset.act;
+        const btn = e.target.closest('[data-act]');
+        const act = btn?.dataset.act;
         if (act === 'open') openFull(i);
         if (act === 'pin') bridge.system.pinClip?.(i, !c.pinned);
+        if (act === 'plain') {
+          bridge.system.plainClip?.(i);
+          btn.classList.add('done');
+          setTimeout(() => btn.classList.remove('done'), 900);
+        }
       });
       row.append(b, tools);
       clipList.append(row);
     });
   }
+
+  function renderClips(clips) {
+    clipsNow = (clips || []).map(asClip);
+    if (!full.hidden) closeFull();
+    paintClips(); // the search query, if any, stays applied to the fresh list
+  }
+
+  // quick search, client-side only; the island window is not focusable by default, so ask
+  // for focus while typing, as the Apps search does
+  clipQueryEl.addEventListener('pointerdown', () => {
+    bridge.focusInput(true);
+    setTimeout(() => clipQueryEl.focus(), 60);
+  });
+  clipQueryEl.addEventListener('input', () => { clipQuery = clipQueryEl.value; paintClips(); });
+  clipQueryEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      clipQueryEl.value = ''; clipQuery = ''; paintClips();
+      clipQueryEl.blur(); bridge.focusInput(false);
+    }
+  });
+  // clear empties the history and its file; pinned clips stay until unpinned (system.rs)
   $('#clip-clear').addEventListener('click', () => bridge.system.clearClips());
 
   bridge.onWeather(renderWeather);

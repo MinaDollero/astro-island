@@ -14,6 +14,16 @@ thread_local! {
 
 /// The commands the island may send to the system bridge (nova.js MEDIA_CMD).
 fn media_cmd_ok(c: &str) -> bool {
+    // the source picker: `pickapp<TAB><appId>` pins a session, bare `pickapp` is Auto.
+    // App ids may contain spaces (an exe path does), so the separator is a tab; the id
+    // itself is bounded and free of control characters (tab/newline included), the same
+    // rule nova-sys applies again before it stores the pick.
+    if c == "pickapp" {
+        return true;
+    }
+    if let Some(id) = c.strip_prefix("pickapp\t") {
+        return !id.is_empty() && id.len() <= 512 && !id.chars().any(|ch| ch.is_control());
+    }
     let num = |s: &str| !s.is_empty() && s.split_once('.').map_or(s.bytes().all(|b| b.is_ascii_digit()), |(a, b)| !a.is_empty() && !b.is_empty() && a.bytes().chain(b.bytes()).all(|x| x.is_ascii_digit()));
     match c.split_once(' ') {
         None => matches!(c, "toggle" | "next" | "prev" | "mute"),
@@ -104,6 +114,7 @@ fn support_link(key: &str) -> Option<&'static str> {
         "facebook" => "https://www.facebook.com/nova4kit/",
         "telegram" => "https://t.me/nova4apps",
         "startupapps" => "ms-settings:startupapps",
+        "bluetooth" => "ms-settings:bluetooth",
         _ => return None,
     })
 }
@@ -252,6 +263,27 @@ fn prefs_channel(app: &Rc<RefCell<App>>, channel: &str, args: &[Value], id: Opti
         }
         // Settings › Gaming: the live stats strip's numbers, and Additional games
         "gaming-stats" => crate::gaming::snapshot(app),
+        // Settings › Connections › Bluetooth: enumeration runs on a worker (WinRT
+        // waits); nothing is enumerated while the feature or licence gate is off
+        "bluetooth-get" => {
+            let on = app.borrow().core.features.bool("bluetooth")
+                && nova_services::licence::allowed("bluetooth");
+            if !on {
+                return Some(Some(json!({ "off": true, "radio": false, "devices": [] })));
+            }
+            later(app, id, nova_sys::bluetooth::snapshot);
+            return Some(None);
+        }
+        "bluetooth-action" => {
+            let on = app.borrow().core.features.bool("bluetooth")
+                && nova_services::licence::allowed("bluetooth");
+            let dev = arg0["id"].as_str().unwrap_or_default().to_string();
+            let connect = arg0["connect"] == true;
+            later(app, id, move || {
+                json!({ "ok": on && !dev.is_empty() && nova_sys::bluetooth::set_connected(&dev, connect) })
+            });
+            return Some(None);
+        }
         "gaming-games-pick" => {
             let hwnd = app.borrow().prefs.as_ref().map(|p| p.hwnd);
             let picked = crate::files::pick_multi(hwnd, "Choose game executables", ("Programs", "*.exe"));
@@ -275,6 +307,16 @@ fn prefs_channel(app: &Rc<RefCell<App>>, channel: &str, args: &[Value], id: Opti
             return Some(None);
         }
         "licence-remove" => app.borrow().licence.remove(),
+        // Settings > Troubleshooting > Diagnostics (EXPERIMENTAL, diagnostics.rs):
+        // a 30-second resource check on a worker; one flag there turns it off
+        "diagnostics-run" => {
+            let state = arg0.as_str().unwrap_or_default().to_string();
+            let dir = app.borrow().core.store.file("");
+            later(app, id, move || {
+                nova_sys::diagnostics::run(&state, env!("CARGO_PKG_VERSION"), &dir)
+            });
+            return Some(None);
+        }
         "plugin-install-file" => {
             let hwnd = app.borrow().prefs.as_ref().map(|p| p.hwnd);
             match crate::files::pick(hwnd, "Install a plugin", false, Some(("Astro Island plugin", "*.nvp"))) {
@@ -382,6 +424,11 @@ pub fn handle(app: &Rc<RefCell<App>>, msg: Msg, src: Src) {
             app.borrow_mut().core.set_clickable(arg0.as_bool().unwrap_or(false));
             Value::Null
         }
+        "opened" => {
+            // one-click mode: the click opened the island in the page; core catches up
+            app.borrow_mut().core.opened_by_click();
+            Value::Null
+        }
         "pinned" => {
             app.borrow_mut().core.set_pinned(arg0.as_bool().unwrap_or(false));
             Value::Null
@@ -441,6 +488,13 @@ pub fn handle(app: &Rc<RefCell<App>>, msg: Msg, src: Src) {
         }
         "clip-clear" => {
             app.borrow().system.clear_clips();
+            Value::Null
+        }
+        // paste as plain text: clip i as CF_UNICODETEXT only, no formatting (system.rs)
+        "clip-plain" => {
+            if let Some(i) = arg0.as_u64() {
+                app.borrow().system.copy_clip_plain(i as usize);
+            }
             Value::Null
         }
         // clipboard (1.8.3): the whole text of a clip, and pinning one
@@ -798,6 +852,14 @@ pub fn handle(app: &Rc<RefCell<App>>, msg: Msg, src: Src) {
             later(app, id, move || nova_services::lyrics::fetch(&title, &artist, dur));
             return;
         }
+        // user offset + line corrections for a track (lyrics-user.json via
+        // lyrics.rs; his own file, never uploaded, not the LRCLIB cache)
+        "lyrics-user-save" => {
+            let field = |k: &str| arg0[k].as_str().unwrap_or("").chars().take(300).collect::<String>();
+            let dur = arg0["dur"].as_f64().filter(|d| d.is_finite()).unwrap_or(0.0).clamp(0.0, 86_400.0);
+            let offset = arg0["offset"].as_f64().filter(|d| d.is_finite()).unwrap_or(0.0);
+            nova_services::lyrics::save_user(&field("title"), &field("artist"), dur, offset, &arg0["corrections"])
+        }
         // the lyrics attribution line: open the source page, but only on a lyrics site the
         // backend itself uses - never an arbitrary address from the page
         "lyrics-source" => {
@@ -819,7 +881,8 @@ pub fn handle(app: &Rc<RefCell<App>>, msg: Msg, src: Src) {
         // when the page opens, unpair, and clearing the in-memory list
         "phonelink-get" => app.borrow().phone_link.snapshot(),
         "phonelink-pair-code" => app.borrow().phone_link.new_pair_code(),
-        "phonelink-unpair" => app.borrow().phone_link.unpair(),
+        "phonelink-unpair" => app.borrow().phone_link.unpair(arg0.as_str()),
+        "phonelink-phone-toggle" => app.borrow().phone_link.set_phone_enabled(arg0["name"].as_str().unwrap_or(""), arg0["on"].as_bool().unwrap_or(true)),
         "phonelink-clear" => app.borrow().phone_link.clear_notifications(),
         "open-settings" => {
             crate::prefs::open(None);

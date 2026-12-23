@@ -325,6 +325,38 @@ $('#copy-report').addEventListener('click', async () => {
   saved('Report copied');
 });
 
+// ---- diagnostics (EXPERIMENTAL, diagnostics.rs): pick the state, run the 30-second
+// check, read or copy the report; the same report is written to a file in the data folder
+let diagState = 'idle';
+let diagReport = '';
+$$('[data-diag-state]').forEach((b) => b.addEventListener('click', () => {
+  diagState = b.dataset.diagState;
+  $$('[data-diag-state]').forEach((x) => x.setAttribute('aria-checked', String(x === b)));
+}));
+$('#diag-run')?.addEventListener('click', async () => {
+  const btn = $('#diag-run');
+  btn.disabled = true;
+  btn.textContent = 'Measuring…';
+  const panel = $('#diag-panel');
+  panel.hidden = false;
+  $('#diag-note').textContent = 'Measuring for 30 seconds - leave the app in the chosen state.';
+  const r = await api.diagnostics(diagState).catch(() => null);
+  btn.disabled = false;
+  btn.textContent = 'Run check';
+  if (!r?.ok) {
+    $('#diag-note').textContent = r?.error === 'already-running'
+      ? 'A check is already running.'
+      : 'The check could not run.';
+    return;
+  }
+  diagReport = r.report;
+  $('#diag-report').textContent = r.report;
+  $('#diag-note').textContent = r.path ? `Saved to ${r.path}` : 'The report file could not be written.';
+});
+$('#diag-copy')?.addEventListener('click', () => {
+  if (diagReport) { api.copyText(diagReport); saved('Report copied'); }
+});
+
 $('#reset-all').addEventListener('click', () => {
   api.resetFeatures();
   saved('Reset to defaults');
@@ -512,6 +544,8 @@ api.general().then(showGeneral);
 // ---- Gaming page ----
 function showGaming(f) {
   $$('[data-gaming-size]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.gamingSize === (f.gamingStripSize || 'balanced'))));
+  const oc = $('#oneclick-state');
+  if (oc) oc.textContent = f.oneClick ? 'On: hover does nothing; a click opens the island' : 'Off: hovering opens the island, as today';
   const slider = $('#gaming-transparency');
   if (slider && document.activeElement !== slider) {
     slider.value = f.gamingTransparency ?? 5;
@@ -538,37 +572,117 @@ $('#gaming-games-pick')?.addEventListener('click', async () => {
   const list = await api.gamingGamesPick().catch(() => null);
   if (Array.isArray(list)) { showGamingGames(list); saved(); }
 });
-const TEMP_STATE = {
-  'not-installed': 'Libre Hardware Monitor is not installed. Install it, run it, and turn on its WMI provider option.',
-  offline: 'Libre Hardware Monitor is not running. Run it and turn on its WMI provider option.',
-  ok: '',
-};
+// CPU/GPU temperature cells are injected here rather than in index.html, so the
+// live strip mirrors the gaming strip (FPS, CPU%, GPU%, RAM%, latency, CPU °C,
+// GPU °C) without depending on the page markup carrying them.
+function ensureGamingTempCells() {
+  const live = $('#gaming-live');
+  if (!live) return;
+  for (const [id, label] of [['gl-cpu-temp', 'CPU °C'], ['gl-gpu-temp', 'GPU °C']]) {
+    if (document.getElementById(id)) continue;
+    const cell = document.createElement('span');
+    const small = document.createElement('small');
+    small.textContent = label;
+    const b = document.createElement('b');
+    b.id = id;
+    b.textContent = '–';
+    cell.append(small, b);
+    live.append(cell);
+  }
+}
+// One probe feeds both temperatures, so the reason is shared unless exactly one
+// sensor is missing: then LHM is plainly running and the missing part is named.
+function gamingTempStateText(s) {
+  if (!s.tempOn) return '';
+  if (s.tempState === 'not-installed' || s.gpuTempState === 'not-installed') {
+    return 'Libre Hardware Monitor is not installed or not running. Install it, run it, and turn on its WMI provider option.';
+  }
+  if (s.tempState === 'offline' && s.gpuTempState === 'ok') {
+    return 'Libre Hardware Monitor reports no CPU temperature sensor.';
+  }
+  if (s.gpuTempState === 'offline' && s.tempState === 'ok') {
+    return 'Libre Hardware Monitor reports no GPU temperature sensor.';
+  }
+  if (s.tempState === 'offline' || s.gpuTempState === 'offline') {
+    return 'Libre Hardware Monitor is not running, or it reports no CPU or GPU temperature sensor. Run it and turn on its WMI provider option.';
+  }
+  return '';
+}
 async function pollGaming() {
   if (!$('#gaming').classList.contains('on') && !document.body.classList.contains('searching')) return;
   const s = await api.gamingStats().catch(() => null);
   if (!s) return;
+  ensureGamingTempCells();
   const pct = (v) => (v == null ? '–' : `${v}%`);
+  const deg = (v) => (!s.tempOn || v == null ? '–' : `${v}°`);
   $('#gl-fps').textContent = '–'; // no ETW session without administrator rights
   $('#gl-cpu').textContent = pct(s.cpu);
   $('#gl-gpu').textContent = pct(s.gpu);
   $('#gl-ram').textContent = pct(s.ram);
   $('#gl-lat').textContent = s.latency == null ? '–' : `${s.latency} ms`;
-  $('#gaming-temp-state').textContent = s.tempOn ? (TEMP_STATE[s.tempState] ?? '') : '';
+  const cpuTemp = $('#gl-cpu-temp');
+  if (cpuTemp) cpuTemp.textContent = deg(s.temp);
+  const gpuTemp = $('#gl-gpu-temp');
+  if (gpuTemp) gpuTemp.textContent = deg(s.gpuTemp);
+  $('#gaming-temp-state').textContent = gamingTempStateText(s);
   showGamingGames(s.games);
 }
 setInterval(pollGaming, 1000);
 pollGaming();
 
+// ---- Bluetooth (bluetooth.rs): polled only while Connections is open and the
+// feature is on; battery shows only where Windows reports it.
+let btBusy = false;
+function btRow(d) {
+  const state = d.connected ? 'Connected' : 'Paired, not connected';
+  const batt = d.battery == null ? 'no battery reported by Windows' : `Battery ${d.battery}%`;
+  const btn = d.canConnect
+    ? `<button class="btn" data-bt="${esc(d.id)}" data-connect="${d.connected ? '0' : '1'}">${d.connected ? 'Disconnect' : 'Connect'}</button>`
+    : '';
+  return `<div class="row"><span class="row-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m7 7 10 10-5 5V2l5 5L7 17"/></svg></span><div class="txt"><span class="row-title"><b>${esc(d.name)}</b></span><small>${state} · ${batt}</small></div>${btn}</div>`;
+}
+async function pollBluetooth() {
+  const list = $('#bt-list');
+  if (!list || btBusy) return;
+  if (!$('#connections').classList.contains('on') && !document.body.classList.contains('searching')) return;
+  const on = document.querySelector('[data-feature="bluetooth"]')?.checked;
+  if (!on) { list.innerHTML = ''; return; }
+  btBusy = true;
+  const s = await api.bluetooth().catch(() => null);
+  btBusy = false;
+  if (!s || s.off) { list.innerHTML = ''; return; }
+  if (!s.radio) {
+    list.innerHTML = '<div class="row"><div class="txt"><small>This PC has no Bluetooth radio, so there is nothing to show.</small></div></div>';
+    return;
+  }
+  if (!s.radioOn) {
+    list.innerHTML = '<div class="row"><div class="txt"><small>Bluetooth is turned off on this PC.</small></div></div>';
+    return;
+  }
+  list.innerHTML = s.devices.length
+    ? s.devices.map(btRow).join('')
+    : '<div class="row"><div class="txt"><small>No paired Bluetooth devices. Pair one in Windows Settings.</small></div></div>';
+  list.querySelectorAll('[data-bt]').forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true;
+    await api.bluetoothAction(b.dataset.bt, b.dataset.connect === '1').catch(() => null);
+    setTimeout(pollBluetooth, 800);
+  }));
+}
+setInterval(pollBluetooth, 5000);
+$('#bt-settings')?.addEventListener('click', () => api.openSupport('bluetooth'));
+
 // ---- licence (licence.rs): the features map drives the PRO badges and the gated
 // switches. A switch the map closes is disabled here and stops behaving in the app,
 // but its saved setting is never rewritten.
 const FREE_THEMES = ['madar', 'original'];
-const GATED_SWITCHES = { taskbarStrip: 'taskbar', gamingMode: 'gaming', phoneLink: 'phonelink' };
+const GATED_SWITCHES = { taskbarStrip: 'taskbar', gamingMode: 'gaming', phoneLink: 'phonelink', oneClick: 'oneclick', bluetooth: 'bluetooth' };
 let licence = null;
 const licDate = (ms) => new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 function licenceText(l) {
-  if (!l || !l.hasKey) return 'Free - no key';
+  if (!l) return 'Free - no key';
   switch (l.state) {
+    case 'trial': return l.expires ? `Trial - ends ${licDate(l.expires)}` : 'Trial';
+    case 'trial_over': return 'Trial ended - add a key';
     case 'pro': return l.expires ? `Pro until ${licDate(l.expires)}` : 'Pro';
     case 'expired': return l.expires ? `Key expired on ${licDate(l.expires)}` : 'Key expired';
     case 'device_limit': return 'This key is in use on another machine';
@@ -576,6 +690,7 @@ function licenceText(l) {
     case 'inactive': return 'This key is not active';
     case 'bad-signature': return 'The licence reply could not be verified';
     case 'stale': return 'Could not check the licence for over a week - Pro features are off until it can';
+    case 'free': return 'Free - no key';
     default: return l.unreachable ? 'Could not reach the licence server yet' : 'Checking the licence…';
   }
 }
@@ -588,6 +703,8 @@ function showLicence(l) {
   const note = $('#licence-note');
   note.textContent = l.state === 'device_limit'
     ? 'This key is already active on another machine. Free it from the panel, then activate here.'
+    : l.state === 'trial' ? 'Pro features are on for the trial. Add a key to keep them.'
+    : l.state === 'trial_over' ? 'The trial has ended. Type your key to turn Pro features back on.'
     : l.hasKey && l.keyHint ? `Key ${l.keyHint} on this device.` : 'Type your key to turn on Pro features on this device.';
   // badges show while the feature is gated for this user; the map decides
   $$('[data-pro]').forEach((b) => { b.hidden = !!allowed[b.dataset.pro]; });

@@ -141,7 +141,7 @@ const PATCHES: &[(&str, &str, &str)] = &[
 ", "  <link rel=\"stylesheet\" href=\"prefs-2.css\">
   <script src=\"i18n-early.js\"></script>
 "),
-    ("prefs/index.html", "<small>Kept in memory only</small>", "<small>Kept in memory only; clips you pin are saved on this PC</small>"),
+    ("prefs/index.html", "<small>Kept in memory only</small>", "<small>Saved on this PC only, never uploaded; clear it any time</small>"),
     // Desktop widgets (1.8): Settings › Widgets, after Island, the panel for the desktop's widgets
     // (pages/prefs/widgets.js fills it; the widgets themselves are native, nova-render)
     (
@@ -441,6 +441,7 @@ const PATCHES: &[(&str, &str, &str)] = &[
 "##, r##"  network: () => ipcRenderer.invoke('net-get'),
   lyrics: (req) => ipcRenderer.invoke('lyrics-get', req),
   lyricsSource: (url) => ipcRenderer.send('lyrics-source', url),
+  lyricsUserSave: (req) => ipcRenderer.invoke('lyrics-user-save', req),
 "##),
     ("index.html", r##"  <script src="views/verse.js"></script>
 "##, r##"  <script src="views/verse.js"></script>
@@ -452,7 +453,8 @@ const PATCHES: &[(&str, &str, &str)] = &[
 "##, r##"  network: () => ipcRenderer.invoke('net-get'),
   phoneLinkGet: () => ipcRenderer.invoke('phonelink-get'),
   phoneLinkPairCode: () => ipcRenderer.invoke('phonelink-pair-code'),
-  phoneLinkUnpair: () => ipcRenderer.invoke('phonelink-unpair'),
+  phoneLinkUnpair: (name) => ipcRenderer.invoke('phonelink-unpair', name),
+  phoneLinkPhoneToggle: (name, on) => ipcRenderer.invoke('phonelink-phone-toggle', { name, on }),
   phoneLinkClear: () => ipcRenderer.invoke('phonelink-clear'),
   onPhoneLink: on('phonelink'),
   onPhoneLinkNotif: on('phonelink-notif'),

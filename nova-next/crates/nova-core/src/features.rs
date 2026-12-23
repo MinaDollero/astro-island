@@ -65,6 +65,9 @@ pub fn defaults() -> Map<String, Value> {
         ("privacyDots", json!(true)),
         // other apps' notifications on the island (1.8; they hold messages, so off until asked)
         ("appNotify", json!(false)),
+        ("doNotDisturb", json!(false)), // stop every notification reaching the island (local + Phone Link); gaming silences on top of this, via notify_gate
+        ("oneClick", json!(false)), // opens on click, not on hover (licence: oneclick)
+        ("bluetooth", json!(false)), // Bluetooth devices page in Settings (licence: bluetooth); off = no enumeration
         ("phoneLink", json!(false)), // phone notifications over the LAN (phonelink.rs, port 47823): off until asked, it opens a port
         // Gaming page: a top-centre click-through stats strip while a game is in front
         ("gamingMode", json!(false)), // start automatically when a game comes to the foreground

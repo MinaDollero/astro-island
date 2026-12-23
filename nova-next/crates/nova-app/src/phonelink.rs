@@ -89,6 +89,7 @@ fn truncate(s: &str, max_chars: usize) -> String {
 
 #[derive(Clone)]
 struct Notif {
+    phone: String,
     app: String,
     title: String,
     text: String,
@@ -101,6 +102,10 @@ struct Paired {
     name: String,
     hash: String,
     paired_at: i64,
+    /// per-phone on/off: off silences this phone only (dropped at the gate,
+    /// not shown, not counted, not queued); other phones keep arriving
+    enabled: bool,
+    last_seen: Option<i64>,
 }
 
 struct Inner {
@@ -108,8 +113,7 @@ struct Inner {
     listening: bool,
     listen_error: Option<String>,
     pending: Option<(String, Instant)>,
-    paired: Option<Paired>,
-    last_seen: Option<i64>,
+    phones: Vec<Paired>,
     notifs: VecDeque<Notif>,
     failures: Vec<Instant>,
     locked_until: Option<Instant>,
@@ -117,15 +121,19 @@ struct Inner {
 }
 
 impl Inner {
+    fn last_seen(&self) -> Option<i64> {
+        self.phones.iter().filter_map(|p| p.last_seen).max()
+    }
+
     fn state(&self) -> &'static str {
         if !self.enabled {
             return "off";
         }
-        match (&self.paired, self.last_seen) {
-            (None, _) => "unpaired",
-            (Some(_), None) => "never-seen",
-            (Some(_), Some(t)) if now_ms() - t <= CONNECTED_WINDOW_MS => "connected",
-            (Some(_), Some(_)) => "silent",
+        match self.last_seen() {
+            _ if self.phones.is_empty() => "unpaired",
+            None => "never-seen",
+            Some(t) if now_ms() - t <= CONNECTED_WINDOW_MS => "connected",
+            Some(_) => "silent",
         }
     }
 
@@ -136,19 +144,24 @@ impl Inner {
             }
             _ => (Value::Null, Value::Null),
         };
+        let phones: Vec<Value> = self.phones.iter().map(|p| json!({
+            "name": p.name, "pairedAt": p.paired_at, "enabled": p.enabled, "lastSeen": p.last_seen,
+        })).collect();
         json!({
             "enabled": self.enabled,
             "listening": self.listening,
             "listenError": self.listen_error,
             "state": self.state(),
-            "paired": self.paired.as_ref().map(|p| json!({ "name": p.name, "pairedAt": p.paired_at })),
-            "lastSeen": self.last_seen,
+            // first phone, for older page code; "phones" is the full list
+            "paired": phones.first().cloned().unwrap_or(Value::Null),
+            "phones": phones,
+            "lastSeen": self.last_seen(),
             "pendingCode": pending_code,
             "pendingExpiresSec": pending_secs,
             "addresses": lan_addresses(),
             "port": PORT,
             "notifications": self.notifs.iter().map(|n| json!({
-                "app": n.app, "title": n.title, "text": n.text, "when": n.when, "recv": n.recv,
+                "phone": n.phone, "app": n.app, "title": n.title, "text": n.text, "when": n.when, "recv": n.recv,
             })).collect::<Vec<_>>(),
         })
     }
@@ -217,21 +230,30 @@ impl PhoneLink {
     pub fn new(dir: PathBuf, emit: Arc<dyn Fn(&str, Value) + Send + Sync>) -> Arc<PhoneLink> {
         let store = nova_core::settings::Store::new(dir);
         // the remembered pairing: name + code hash only, never the code, never notifications
-        let paired = store.load("phonelink.json").and_then(|v| {
-            Some(Paired {
-                name: truncate(v["name"].as_str()?, 80),
-                hash: v["codeHash"].as_str()?.to_string(),
-                paired_at: v["pairedAt"].as_i64().unwrap_or(0),
-            })
-        });
+        // remembered pairings: names + code hashes only. The old single-phone
+        // shape ({name, codeHash, pairedAt}) migrates to a one-phone list.
+        let phones = store.load("phonelink.json").map(|v| {
+            let one = |o: &Value| -> Option<Paired> {
+                Some(Paired {
+                    name: truncate(o["name"].as_str()?, 80),
+                    hash: o["codeHash"].as_str()?.to_string(),
+                    paired_at: o["pairedAt"].as_i64().unwrap_or(0),
+                    enabled: o["enabled"].as_bool().unwrap_or(true),
+                    last_seen: None,
+                })
+            };
+            match v["phones"].as_array() {
+                Some(list) => list.iter().filter_map(one).take(8).collect(),
+                None => one(&v).into_iter().collect(),
+            }
+        }).unwrap_or_default();
         Arc::new(PhoneLink {
             inner: Arc::new(Mutex::new(Inner {
                 enabled: false,
                 listening: false,
                 listen_error: None,
                 pending: None,
-                paired,
-                last_seen: None,
+                phones,
                 notifs: VecDeque::new(),
                 failures: Vec::new(),
                 locked_until: None,
@@ -299,14 +321,37 @@ impl PhoneLink {
         self.snapshot()
     }
 
-    pub fn unpair(&self) -> Value {
+    fn save_phones(&self, inner: &Inner) {
+        let list: Vec<Value> = inner.phones.iter().map(|p| json!({
+            "name": p.name, "codeHash": p.hash, "pairedAt": p.paired_at, "enabled": p.enabled,
+        })).collect();
+        let _ = self.store.save("phonelink.json", &json!({ "phones": list }));
+    }
+
+    /// Unpair one phone by name, or every phone when no name is given.
+    pub fn unpair(&self, name: Option<&str>) -> Value {
         {
             let mut inner = self.inner.lock().unwrap();
-            inner.paired = None;
-            inner.last_seen = None;
+            match name {
+                Some(n) => inner.phones.retain(|p| p.name != n),
+                None => inner.phones.clear(),
+            }
             inner.pending = None;
+            self.save_phones(&inner);
         }
-        let _ = self.store.save("phonelink.json", &json!({}));
+        self.publish();
+        self.snapshot()
+    }
+
+    /// Per-phone on/off: silence one phone, keep the others.
+    pub fn set_phone_enabled(&self, name: &str, on: bool) -> Value {
+        {
+            let mut inner = self.inner.lock().unwrap();
+            if let Some(p) = inner.phones.iter_mut().find(|p| p.name == name) {
+                p.enabled = on;
+            }
+            self.save_phones(&inner);
+        }
         self.publish();
         self.snapshot()
     }
@@ -341,23 +386,23 @@ impl PhoneLink {
                     return false;
                 }
                 let paired = Paired {
-                    name: if name.is_empty() {
-                        "Phone".into()
-                    } else {
-                        name
-                    },
+                    name: if name.is_empty() { "Phone".into() } else { name },
                     hash: code_hash(&code),
                     paired_at: now_ms(),
+                    enabled: true,
+                    last_seen: Some(now_ms()),
                 };
-                let _ = self.store.save(
-                    "phonelink.json",
-                    &json!({ "name": paired.name, "codeHash": paired.hash, "pairedAt": paired.paired_at }),
-                );
-                inner.paired = Some(paired);
+                // several phones: pairing again replaces that phone (same
+                // name or same code), a new phone joins the list (cap 8)
+                inner.phones.retain(|p| p.name != paired.name && p.hash != paired.hash);
+                inner.phones.push(paired);
+                while inner.phones.len() > 8 {
+                    inner.phones.remove(0);
+                }
+                self.save_phones(&inner);
                 inner.pending = None;
                 inner.failures.clear();
                 inner.locked_until = None;
-                inner.last_seen = Some(now_ms());
                 drop(inner);
                 self.publish();
                 true
@@ -369,16 +414,27 @@ impl PhoneLink {
                 when,
                 code,
             } => {
-                let ok = inner
-                    .paired
-                    .as_ref()
-                    .is_some_and(|p| ct_eq(&code_hash(&code), &p.hash));
-                if !ok {
+                let hash = code_hash(&code);
+                let Some(idx) = inner.phones.iter().position(|p| ct_eq(&hash, &p.hash)) else {
                     record_failure(&mut inner);
                     return false;
-                }
+                };
                 let recv = now_ms();
+                inner.phones[idx].last_seen = Some(recv);
+                let phone = inner.phones[idx].name.clone();
+                // per-phone off, Do not disturb, gaming silence and the 10 s
+                // duplicate window all drop here: not shown, not counted,
+                // not queued. The phone still gets ok (it was accepted;
+                // retrying would only duplicate).
+                if !inner.phones[idx].enabled
+                    || !crate::notify_gate::should_show(&app, &title, &text)
+                {
+                    drop(inner);
+                    self.publish();
+                    return true;
+                }
                 inner.notifs.push_front(Notif {
+                    phone,
                     app,
                     title,
                     text,
@@ -388,12 +444,10 @@ impl PhoneLink {
                 while inner.notifs.len() > CAP {
                     inner.notifs.pop_back(); // oldest dropped past the cap
                 }
-                inner.last_seen = Some(recv);
                 let newest = inner.notifs.front().map(|n| {
-                    json!({ "app": n.app, "title": n.title, "text": n.text, "when": n.when, "recv": n.recv })
+                    json!({ "phone": n.phone, "app": n.app, "title": n.title, "text": n.text, "when": n.when, "recv": n.recv })
                 });
                 drop(inner);
-                // the page list, and one event the island card can show
                 if let Some(n) = newest {
                     (self.emit)("phonelink-notif", n);
                 }
@@ -833,11 +887,13 @@ mod tests {
         {
             let mut inner = l.inner.lock().unwrap();
             inner.enabled = true;
-            inner.paired = Some(Paired {
+            inner.phones = vec![Paired {
                 name: "P".into(),
                 hash: code_hash("1234"),
                 paired_at: 0,
-            });
+                enabled: true,
+                last_seen: None,
+            }];
         }
         for i in 0..(CAP + 5) {
             assert!(l.handle_line(&format!(
@@ -874,16 +930,18 @@ mod tests {
         assert_eq!(l.snapshot()["state"], "unpaired");
         {
             let mut inner = l.inner.lock().unwrap();
-            inner.paired = Some(Paired {
+            inner.phones = vec![Paired {
                 name: "P".into(),
                 hash: code_hash("1234"),
                 paired_at: 0,
-            });
+                enabled: true,
+                last_seen: None,
+            }];
         }
         assert_eq!(l.snapshot()["state"], "never-seen");
-        l.inner.lock().unwrap().last_seen = Some(now_ms() - CONNECTED_WINDOW_MS - 1);
+        l.inner.lock().unwrap().phones[0].last_seen = Some(now_ms() - CONNECTED_WINDOW_MS - 1);
         assert_eq!(l.snapshot()["state"], "silent");
-        l.inner.lock().unwrap().last_seen = Some(now_ms());
+        l.inner.lock().unwrap().phones[0].last_seen = Some(now_ms());
         assert_eq!(l.snapshot()["state"], "connected");
     }
 
@@ -902,6 +960,37 @@ mod tests {
             ranked.iter().position(|a| a == "172.20.1.3")
                 < ranked.iter().position(|a| a == "10.0.0.5")
         );
+    }
+
+    #[test]
+    fn several_phones_each_named_and_silenceable() {
+        crate::notify_gate::set_do_not_disturb(false);
+        crate::notify_gate::set_gaming_silence(false);
+        let l = link();
+        l.inner.lock().unwrap().enabled = true;
+        for (code, name) in [("1111", "Pixel"), ("2222", "Galaxy")] {
+            l.inner.lock().unwrap().pending = Some((code.into(), Instant::now() + CODE_TTL));
+            assert!(l.handle_line(&format!(r#"{{"pair":"{code}","name":"{name}"}}"#)));
+        }
+        assert_eq!(l.snapshot()["phones"].as_array().unwrap().len(), 2);
+        assert!(l.handle_line(r#"{"app":"A","title":"t1","text":"x","when":1,"code":"1111"}"#));
+        assert!(l.handle_line(r#"{"app":"A","title":"t2","text":"x","when":2,"code":"2222"}"#));
+        let snap = l.snapshot();
+        assert_eq!(snap["notifications"][0]["phone"], "Galaxy");
+        assert_eq!(snap["notifications"][1]["phone"], "Pixel");
+        // silence one phone: its notification is dropped, the other still lands
+        l.set_phone_enabled("Pixel", false);
+        assert!(l.handle_line(r#"{"app":"A","title":"t3","text":"x","when":3,"code":"1111"}"#));
+        assert!(l.handle_line(r#"{"app":"A","title":"t4","text":"x","when":4,"code":"2222"}"#));
+        let snap = l.snapshot();
+        assert_eq!(snap["notifications"].as_array().unwrap().len(), 3);
+        assert_eq!(snap["notifications"][0]["title"], "t4");
+        // duplicate inside the window shown once
+        assert!(l.handle_line(r#"{"app":"A","title":"t4","text":"x","when":5,"code":"2222"}"#));
+        assert_eq!(l.snapshot()["notifications"].as_array().unwrap().len(), 3);
+        // unpair one, the other stays
+        l.unpair(Some("Pixel"));
+        assert_eq!(l.snapshot()["phones"].as_array().unwrap().len(), 1);
     }
 
     #[test]

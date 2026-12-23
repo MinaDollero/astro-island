@@ -117,6 +117,7 @@ function render() {
     lastMode = mode;
     if (typeof positionIsland === 'function') positionIsland();
     if (typeof wake === 'function') wake();
+    if (mode === 'expanded') bridge.setOpened?.();
     window.dispatchEvent(new CustomEvent('island:mode', { detail: { mode, prev } }));
   }
   island.classList.toggle('has-media', !!state.media.has);
@@ -166,10 +167,17 @@ window.addEventListener('island:mode', (e) => {
 });
 
 // ---------------- hover (main process polls the cursor with hover intent) ----------------
+// One-click mode (Pro, off by default): hover never opens the island; only a click
+// does (the click handler below, unchanged). Core arms mouse capture on hover so the
+// click reaches the page, but sends no hover-open; this guard is the second lock for
+// any other hover sender. Pure decision, unit-tested in node.
+function hoverOpens(oneClick) { return oneClick !== true; }
+window.__hoverOpens = hoverOpens;
 let hoverTimer = null;
 bridge.onHover((v) => {
   clearTimeout(hoverTimer);
   if (v) {
+    if (!hoverOpens(state.features.oneClick)) return; // one-click: hover does nothing
     state.hover = true;
     render();
   } else {
@@ -256,6 +264,7 @@ island.addEventListener('lostpointercapture', endMove);
 
 // a plain click on the collapsed island opens it (also right after a move)
 island.addEventListener('click', (e) => {
+  if (e.button !== 0) return; // right click is untouched
   if (!justMoved && lastMode === 'toast' && state.toastAction) {
     const act = state.toastAction;
     state.toastAction = null;
@@ -264,7 +273,8 @@ island.addEventListener('click', (e) => {
     act();
     return;
   }
-  if (justMoved || lastMode === 'expanded' || lastMode === 'reminder' || lastMode === 'scene' || e.target.closest(NO_DRAG)) return;
+  if (justMoved || lastMode === 'expanded' || lastMode === 'scene' || e.target.closest(NO_DRAG)) return;
+  if (lastMode === 'reminder') return;
   state.hover = true;
   render();
 });
@@ -782,6 +792,7 @@ bridge.onMedia((m) => {
   $('#v-media').classList.toggle('browser-src', m.has && BROWSERS.some((b) => (m.app || '').toLowerCase().includes(b)) && !(m.app || '').toLowerCase().includes('firefox'));
   $('#v-media').classList.toggle('none', !m.has);
   setPlayingUI(!!m.playing);
+  updateSourcePicker(m);
   $('#m-progress').classList.toggle('hidden', !(m.dur > 0));
 
   handleVolume(m);
@@ -832,6 +843,119 @@ $$('[data-cmd]').forEach((btn) =>
     }
   })
 );
+
+// ---------------- media source picker ----------------
+// Several apps can hold a media session at once; Windows picks the "current" one and
+// Auto follows it. Picking a session pins the island (display, artwork, lyrics and the
+// transport) to that app until it closes, when the backend falls back to Auto and flags
+// pickedGone for a few seconds so the switch is noted here, not silent. The list rides
+// every media line (m.sessions); our own published session is never in it.
+const srcBtn = $('#m-src-btn');
+const srcPanel = $('#m-src-panel');
+const srcList = $('#m-src-list');
+const srcNote = $('#m-src-note');
+const srcGone = $('#m-src-gone');
+let srcSig = '';
+
+function srcRow({ label, sub, badges, on, playing, disabled, title, onPick }) {
+  const row = document.createElement('button');
+  row.className = 'm-src-row' + (on ? ' on' : '');
+  row.setAttribute('role', 'option');
+  row.setAttribute('aria-selected', on ? 'true' : 'false');
+  if (disabled) row.disabled = true;
+  if (title) row.title = title;
+  const dot = document.createElement('span');
+  dot.className = 'm-src-dot' + (playing ? ' playing' : '');
+  const text = document.createElement('span');
+  text.className = 'm-src-text';
+  const name = document.createElement('span');
+  name.className = 'm-src-name';
+  name.textContent = label;
+  const detail = document.createElement('span');
+  detail.className = 'm-src-sub';
+  detail.dir = 'auto';
+  detail.textContent = sub;
+  text.append(name, detail);
+  row.append(dot, text);
+  for (const badge of badges || []) {
+    const b = document.createElement('span');
+    b.className = 'm-src-badge' + (badge === 'Picked' ? ' picked' : '');
+    b.textContent = badge;
+    row.append(b);
+  }
+  if (onPick) row.addEventListener('click', onPick);
+  return row;
+}
+
+function closeSourcePicker() {
+  srcPanel.hidden = true;
+  srcSig = '';
+  updateSourcePicker(state.media);
+}
+
+function updateSourcePicker(m) {
+  if (!srcBtn || !m) return;
+  const picked = m.picked || '';
+  const sessions = Array.isArray(m.sessions) ? m.sessions : [];
+  srcBtn.classList.toggle('on', !!picked);
+  srcBtn.title = picked ? `Source: ${appName(picked) || picked} (picked) — choose` : 'Choose media source';
+  // the fallback note: a quiet pill over the view, or the panel's own note while it is open
+  const goneText = m.pickedGone ? `${appName(m.pickedGoneApp) || 'Picked app'} closed — back to Auto` : '';
+  srcGone.hidden = !goneText || !srcPanel.hidden;
+  srcGone.textContent = goneText;
+  srcNote.hidden = !goneText;
+  srcNote.textContent = goneText;
+  if (srcPanel.hidden) return;
+  const sig = JSON.stringify([sessions, picked, goneText]);
+  if (sig === srcSig) return; // media ticks repeat the list; don't clobber hover/scroll
+  srcSig = sig;
+  const current = sessions.find((s) => s.current);
+  const rows = [
+    srcRow({
+      label: 'Auto',
+      sub: current ? `Windows current: ${appName(current.app) || current.app}${current.title ? ` — ${current.title}` : ''}` : 'Windows current session',
+      badges: !picked ? ['On'] : [],
+      on: !picked,
+      playing: !!current?.playing,
+      onPick: () => { bridge.mediaCmd('pickapp'); closeSourcePicker(); },
+    }),
+  ];
+  if (!sessions.length) {
+    rows.push(srcRow({ label: 'No media sessions', sub: 'Play something and it shows up here.', on: false, disabled: true }));
+  }
+  for (const s of sessions) {
+    const isPicked = !!picked && (s.picked || s.app === picked);
+    const badges = [];
+    if (isPicked) badges.push('Picked');
+    if (s.current) badges.push('Current');
+    badges.push(s.playing ? 'Playing' : 'Paused');
+    rows.push(srcRow({
+      label: appName(s.app) || s.app,
+      sub: [s.title, s.artist].filter(Boolean).join(' — ') || 'Nothing playing',
+      badges,
+      on: isPicked,
+      playing: !!s.playing,
+      // an app id with a tab/newline could not ride the pickapp command; never offer it
+      disabled: /[\t\n\r]/.test(s.app || ''),
+      title: isPicked ? 'Picked — click to go back to Auto' : `Show and control ${appName(s.app) || s.app}`,
+      // clicking the picked row again (like clicking Auto) clears the pick
+      onPick: () => { bridge.mediaCmd(isPicked ? 'pickapp' : `pickapp\t${s.app}`); closeSourcePicker(); },
+    }));
+  }
+  srcList.replaceChildren(...rows);
+}
+
+if (srcBtn) {
+  srcBtn.addEventListener('click', () => {
+    srcPanel.hidden = !srcPanel.hidden;
+    srcSig = '';
+    updateSourcePicker(state.media);
+  });
+  $('#m-src-close').addEventListener('click', closeSourcePicker);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !srcPanel.hidden) closeSourcePicker();
+  });
+}
 
 // ---------------- mini player ----------------
 const pipBtn = $('#pip-btn');
@@ -913,7 +1037,7 @@ island.addEventListener('wheel', (e) => {
 }, { passive: false, capture: true });
 
 island.addEventListener('wheel', (e) => {
-  if (e.ctrlKey || e.target.closest('.picker-list, .clip-list, .shelf-items') || state.vol === null) return;
+  if (e.ctrlKey || e.target.closest('.picker-list, .clip-list, .shelf-items, .m-src-list') || state.vol === null) return;
   e.preventDefault();
   // proportional to the scroll distance: one mouse notch ≈ 3%, touchpads move in fine steps
   const perPx = e.deltaMode === 1 ? 0.01 : 0.0003;
@@ -1218,7 +1342,9 @@ function refreshTabs() {
 }
 
 function applyFeatures(f) {
+  const wasOneClick = state.features.oneClick === true;
   state.features = f || {};
+  if (!wasOneClick && state.features.oneClick === true && state.hover && !state.pinned) state.hover = false;
   // performance options (or the battery saver): a solid island, and no movement
   document.body.classList.toggle('no-blur', state.features.noBlur === true);
   document.body.classList.toggle('no-anim', state.features.noAnimations === true);

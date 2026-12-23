@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('nova', {
   onToggle: on('toggle'),
   setPinned: (v) => ipcRenderer.send('pinned', !!v),
   setClickable: (v) => ipcRenderer.send('clickable', !!v),
+  setOpened: () => ipcRenderer.send('opened'),
   onHover: on('hover'),
   onBackdrop: on('backdrop'),
   onStats: on('stats'),
@@ -96,5 +97,8 @@ contextBridge.exposeInMainWorld('nova', {
     snapshot: () => ipcRenderer.invoke('system-snapshot'),
     copyClip: (i) => ipcRenderer.send('clip-copy', i),
     clearClips: () => ipcRenderer.send('clip-clear'),
+    // paste as plain text: clip i as text only, no formatting (clip-plain in router.rs;
+    // clipFull/pinClip are added beside these by nova-assets' preload patch)
+    plainClip: (i) => ipcRenderer.send('clip-plain', i),
   },
 });

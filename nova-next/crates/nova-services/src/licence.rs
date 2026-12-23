@@ -1,7 +1,10 @@
 //! The licence check against the panel (astro-licence worker): one POST with the key and a
 //! hashed machine id, a signed reply, and the features map in that reply gates the paid
-//! switches. No key stored means no network call at all and the app exactly as it is today:
-//! the free split below (Phone Link free, the rest Pro) is only the no-key default — a
+//! switches. With no key (or an invalid one) the panel may answer with a free trial
+//! anchored to this machine on the server (`reason: "trial"`, then `"trial_over"`); the
+//! app sends an empty key for that, runs no trial clock of its own, and with no
+//! successful call there is no trial. The free split below (Phone Link free, the rest
+//! Pro) is only the no-reply default — a
 //! verified reply's map replaces it whole, so the panel can change the split without a
 //! rebuild. A verified reply is cached (licence.json) and trusted offline for 7 days; after
 //! that the paid switches close but nothing is deleted — saved feature prefs, themes and
@@ -231,13 +234,21 @@ pub fn parse_reply(v: &Value) -> Option<Reply> {
 
 /// What the map means right now: a verified reply inside its 7-day offline grace (and not
 /// past its own expiry) drives the split; an inactive reply (unknown / inactive / expired
-/// / device_limit) closes the paid switches but leaves the panel's free marks standing, so
-/// a feature the panel calls free works even on a dead key. No reply, a stale one, or a
-/// bad signature: the no-key default.
+/// / device_limit / trial_over) closes the paid switches but leaves the panel's free
+/// marks standing, so a feature the panel calls free works even on a dead key. A trial
+/// reply is the exception to the grace: it is trusted offline until the trial's own
+/// server-set end and not a moment past it — the app never extends a trial locally.
+/// No reply, a stale one, or a bad signature: the no-reply default.
 pub fn effective(reply: Option<&(Reply, i64)>, now: i64) -> BTreeMap<String, bool> {
     let Some((r, arrived)) = reply else {
         return default_features();
     };
+    if r.reason == "trial" {
+        if r.active && r.expires > now {
+            return r.features.clone();
+        }
+        return default_features();
+    }
     if now - arrived > GRACE_MS || (r.expires != 0 && r.expires <= now && r.active) {
         return default_features();
     }
@@ -322,13 +333,14 @@ impl Licence {
         let mut inner = Inner::default();
         if let Some(saved) = ctx.store().load(FILE) {
             inner.key = saved.get("key").and_then(Value::as_str).and_then(valid_key);
-            if let (Some(key), Some(reply_v), Some(arrived)) = (
-                &inner.key,
+            if let (Some(reply_v), Some(arrived)) = (
                 saved.get("reply"),
                 saved.get("arrived").and_then(Value::as_i64),
             ) {
-                // the cache is re-verified on load: a hand-edited licence.json earns nothing
-                if let Some(reply) = parse_reply(reply_v).filter(|r| verify(key, r)) {
+                // the cache is re-verified on load: a hand-edited licence.json earns
+                // nothing. A trial reply was signed over the empty key as sent.
+                let sent = inner.key.as_deref().unwrap_or_default();
+                if let Some(reply) = parse_reply(reply_v).filter(|r| verify(sent, r)) {
                     inner.reply = Some((reply, arrived));
                 }
             }
@@ -340,12 +352,12 @@ impl Licence {
             on_change,
         });
         me.publish();
-        // startup check (only with a key), then every 6 hours; no key, no network at all
+        // startup check, then every 6 hours. With no key the check still runs (empty
+        // key) because that is how the server-anchored trial is answered; with no
+        // successful call there is simply no trial and the free split stands.
         let thread = me.clone();
         std::thread::spawn(move || loop {
-            if thread.inner.lock().unwrap().key.is_some() {
-                thread.check();
-            }
+            thread.check();
             thread.wake.sleep(EVERY_MS);
         });
         me
@@ -366,8 +378,8 @@ impl Licence {
 
     fn save(&self, inner: &Inner) {
         let data = match (&inner.key, &inner.reply) {
-            (Some(key), Some((r, arrived))) => json!({
-                "key": key,
+            (key, Some((r, arrived))) => json!({
+                "key": key.as_deref().unwrap_or_default(),
                 "arrived": arrived,
                 "reply": { "active": r.active, "reason": r.reason, "expires": r.expires, "features": r.features, "sig": r.sig },
             }),
@@ -379,9 +391,10 @@ impl Licence {
 
     /// One check against the panel. Blocking: worker threads only.
     fn check(&self) {
-        let Some(key) = self.inner.lock().unwrap().key.clone() else {
-            return;
-        };
+        // the key as sent: the stored one, or empty — an empty (or invalid) key is how
+        // the panel answers with this machine's trial, and the signature covers it as sent
+        let stored = self.inner.lock().unwrap().key.clone();
+        let key = stored.clone().unwrap_or_default();
         {
             let mut inner = self.inner.lock().unwrap();
             if inner.checking {
@@ -417,7 +430,7 @@ impl Licence {
             let mut inner = self.inner.lock().unwrap();
             inner.checking = false;
             // the key may have been removed or replaced while the request was out
-            if inner.key.as_deref() == Some(&key) {
+            if inner.key == stored {
                 match outcome {
                     Ok(reply) => {
                         inner.reply = Some((reply, now_ms() as i64));
@@ -467,8 +480,10 @@ impl Licence {
         self.snapshot()
     }
 
-    /// Remove this device: the key and the cached reply go from this PC. Freeing the
-    /// device on the panel itself is done in the panel (the endpoint has no such call).
+    /// Remove this device: the key and the cached reply go from this PC, and the next
+    /// check (woken below) asks with an empty key, so whatever trial this machine has
+    /// is answered afresh. Freeing the device on the panel itself is done in the panel
+    /// (the endpoint has no such call).
     pub fn remove(&self) -> Value {
         {
             let mut inner = self.inner.lock().unwrap();
@@ -489,12 +504,20 @@ impl Licence {
         let now = now_ms() as i64;
         let map = effective(inner.reply.as_ref(), now);
         let (state, reason, expires, checked) = match (&inner.key, &inner.reply) {
-            (None, _) => ("free", "", 0, 0),
-            (Some(_), _) if inner.bad_sig => ("bad-signature", "", 0, 0),
-            (Some(_), None) => ("unchecked", "", 0, 0),
-            (Some(_), Some((r, arrived))) => {
-                let stale = now - arrived > GRACE_MS;
-                let state = if stale {
+            (_, _) if inner.bad_sig => ("bad-signature", "", 0, 0),
+            (_, None) if inner.key.is_none() => ("free", "", 0, 0),
+            (_, None) => ("unchecked", "", 0, 0),
+            (_, Some((r, arrived))) => {
+                // a trial is judged by its own server-set end, never by the 7-day grace
+                let state = if r.reason == "trial" {
+                    if r.active && r.expires > now {
+                        "trial"
+                    } else {
+                        "trial_over"
+                    }
+                } else if r.reason == "trial_over" {
+                    "trial_over"
+                } else if now - arrived > GRACE_MS {
                     "stale"
                 } else if r.active && (r.expires == 0 || r.expires > now) {
                     "pro"
@@ -655,5 +678,32 @@ mod tests {
         let r = reply(true, now - 1, &FEATURE_IDS);
         let m = effective(Some(&(r, now)), now);
         assert!(!m["gaming"] && m["phonelink"]);
+        // trial: paid on until the server-set end, even past the 7-day grace offline,
+        // and off the moment that end passes — never extended locally
+        let mut r = reply(true, now + GRACE_MS, &FEATURE_IDS);
+        r.reason = "trial".into();
+        let m = effective(Some(&(r.clone(), now - GRACE_MS - 1)), now);
+        assert!(m["gaming"] && m["themes"]);
+        let m = effective(Some(&(r, now - GRACE_MS - 1)), now + GRACE_MS);
+        assert!(!m["gaming"] && m["phonelink"]);
+        // trial_over: paid off, free marks stand, even if the map says otherwise
+        let mut r = reply(false, now - 1, &FEATURE_IDS);
+        r.reason = "trial_over".into();
+        let m = effective(Some(&(r, now)), now);
+        assert!(!m["gaming"] && !m["themes"] && m["phonelink"]);
+    }
+
+    #[test]
+    fn trial_reply_signed_over_the_empty_key_verifies() {
+        let mut r = reply(true, 1798129004918, &FEATURE_IDS);
+        r.reason = "trial".into();
+        assert!(signed_string("", &r).starts_with("v1||1|1798129004918|"));
+        let mac = hmac_sha256(
+            &hex_bytes(crate::updater::LICENCE_SECRET).unwrap(),
+            signed_string("", &r).as_bytes(),
+        );
+        r.sig = b64_encode(&mac);
+        assert!(verify("", &r));
+        assert!(!verify("ASTRO-ABCD-EFGH-JKLM-NPQR", &r));
     }
 }

@@ -237,6 +237,10 @@
       },
       {
         "kind": "send",
+        "channel": "opened"
+      },
+      {
+        "kind": "send",
         "channel": "clip-action"
       },
       {
@@ -520,6 +524,18 @@
       {
         "kind": "invoke",
         "channel": "licence-remove"
+      },
+      {
+        "kind": "invoke",
+        "channel": "bluetooth-get"
+      },
+      {
+        "kind": "invoke",
+        "channel": "bluetooth-action"
+      },
+      {
+        "kind": "invoke",
+        "channel": "diagnostics-run"
       },
       {
         "kind": "event",

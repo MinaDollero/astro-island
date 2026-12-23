@@ -14,6 +14,10 @@ serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 version = "0.62"
 features = [
   "Foundation",
+  "Devices_Bluetooth",
+  "Devices_Bluetooth_GenericAttributeProfile",
+  "Devices_Enumeration",
+  "Devices_Radios",
   "Media_Control",
   "ApplicationModel",
   "UI_Notifications",
