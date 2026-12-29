@@ -177,12 +177,12 @@ tiles/PRO badges/saved footer.
   site). Kept build identity: crates, exe name, LOCALAPPDATA folder,
   updater asset pattern/FEED, window class names (another-copy detection),
   Store Identity, screenshot folder.
-- NOTE: updater FEED still points at NOVA-TECH-KIT/nova-island, NOT
-  MinaDollero/astro-island - decision needed to repoint.
+- NOTE: the updater FEED still pointed at the old upstream repository, NOT
+  this one - decision needed to repoint.
 
 ## Update 2026-12-23 #12 (v16: updater FEED repointed)
 - FEED = https://github.com/MinaDollero/astro-island/releases/latest/download/
-  (old NOVA-TECH-KIT path dead; Mina changed repo copy, this tree synced).
+  (the old path is dead; the repo copy changed, this tree synced).
 - Rename consequence plainly: NSIS APP is build identity, so Start-menu
   shortcut and installer's own displayed name still say Nova Island.
   Changing that is a deliberate exe rename, not a string edit - not done.

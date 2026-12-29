@@ -22,7 +22,7 @@ SetCompressor /SOLID lzma
 !define APPEXE "Astro-Island.exe" ; installed exe name (explicit, no space)
 !define OLDAPP "Nova Island" ; pre-rename identity: old shortcuts + %LOCALAPPDATA%\Nova Island\EBWebView data path (must not move)
 !define DISPLAY "Astro Island" ; user-visible name
-!define PUBLISHER "AmerTech"
+!define PUBLISHER "Mina Botros"
 ; Astro Island is a separate install with its own Installed-apps entry. The old Nova Island
 ; entry (HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\a9c08701-fc32-5535-8c18-9dda7436a24c,
 ; electron-builder's UUID v5 of com.dynamicnova.app) is left untouched for manual removal.
@@ -45,7 +45,7 @@ VIAddVersionKey "CompanyName" "${PUBLISHER}"
 VIAddVersionKey "FileDescription" "${DISPLAY} Setup"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
-VIAddVersionKey "LegalCopyright" "Copyright (C) 2026 ${PUBLISHER}. GPL v3."
+VIAddVersionKey "LegalCopyright" "Copyright (C) 2026 ${PUBLISHER}. All rights reserved."
 
 !define MUI_ICON "${ROOT}\build\icon.ico"
 !define MUI_UNICON "${ROOT}\build\icon.ico"
@@ -232,7 +232,7 @@ Section "Install"
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINST_KEY}" "Publisher" "${PUBLISHER}"
   WriteRegStr HKCU "${UNINST_KEY}" "Comments" "A living island for your Windows desktop"
-  WriteRegStr HKCU "${UNINST_KEY}" "URLInfoAbout" "https://github.com/NOVA-TECH-KIT/nova-island"
+  WriteRegStr HKCU "${UNINST_KEY}" "URLInfoAbout" "https://github.com/MinaDollero/astro-island"
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\${APPEXE},0"
   WriteRegStr HKCU "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINST_KEY}" "UninstallString" '"$INSTDIR\Uninstall ${APP}.exe"'

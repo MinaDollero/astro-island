@@ -1,11 +1,11 @@
-// Nova Island site: the live island, reveals on scroll, Nova's eyes, themes, the numbers, and
+// Astro Island site: the live island, reveals on scroll, Nova's eyes, themes, the numbers, and
 // download links that always point at the latest release.
 (() => {
   // The Store: on a Windows PC every Store button downloads Microsoft's small installer, which sets
   // Nova up from the Store (signed, so no SmartScreen or antivirus warnings); anywhere else (a phone,
   // a Mac) it opens the Store listing instead. STORE_ID is in Partner Center > Product identity.
   const STORE_ID = '9PHV3N1V2H7M';
-  const REPO = 'NOVA-TECH-KIT/nova-island';
+  const REPO = 'MinaDollero/astro-island';
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];

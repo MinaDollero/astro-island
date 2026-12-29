@@ -27,11 +27,11 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "CompanyName", "AmerTech"
+      VALUE "CompanyName", "Mina Botros"
       VALUE "FileDescription", "Astro Island"
       VALUE "FileVersion", "{v}"
-      VALUE "InternalName", "Nova Island"
-      VALUE "LegalCopyright", "Copyright (C) 2026 AmerTech. GPL v3."
+      VALUE "InternalName", "Astro Island"
+      VALUE "LegalCopyright", "Copyright (C) 2026 Mina Botros. All rights reserved."
       VALUE "OriginalFilename", "Astro-Island.exe"
       VALUE "ProductName", "Astro Island"
       VALUE "ProductVersion", "{v}"

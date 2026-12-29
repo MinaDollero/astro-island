@@ -4,16 +4,16 @@
 
 **A living island for your Windows desktop.**
 
-Your music, apps, files and alerts in one glass capsule at the top of your screen — with Nova, a little companion who keeps you company.
+Your music, apps, files and alerts in one glass capsule at the top of your screen — with a little companion who keeps you company.
 
-[**Download for Windows**](https://nova-tech-kit.github.io/nova-island/) · [Microsoft Store](https://apps.microsoft.com/detail/9PHV3N1V2H7M) · Free and open source (GPL v3)
+[**Microsoft Store**](https://apps.microsoft.com/detail/9PHV3N1V2H7M) · Source published for verification
 
-[![Latest release](https://img.shields.io/github/v/release/NOVA-TECH-KIT/nova-island?style=for-the-badge&label=Version&color=3b82f6&labelColor=1c1a2e)](../../releases/latest)
-[![Stars](https://img.shields.io/github/stars/NOVA-TECH-KIT/nova-island?style=for-the-badge&label=Stars&color=f472b6&labelColor=1c1a2e&logo=github&logoColor=white)](../../stargazers)
+[![Latest release](https://img.shields.io/github/v/release/MinaDollero/astro-island?style=for-the-badge&label=Version&color=3b82f6&labelColor=1c1a2e)](../../releases/latest)
+[![Stars](https://img.shields.io/github/stars/MinaDollero/astro-island?style=for-the-badge&label=Stars&color=f472b6&labelColor=1c1a2e&logo=github&logoColor=white)](../../stargazers)
 [![Support on Ko-fi](https://img.shields.io/badge/Support-Ko--fi-ff5e5b?style=for-the-badge&labelColor=1c1a2e&logo=kofi&logoColor=white)](https://ko-fi.com/binamer)
 [![Join on Telegram](https://img.shields.io/badge/Join-Telegram-2aabee?style=for-the-badge&labelColor=1c1a2e&logo=telegram&logoColor=white)](https://t.me/nova4apps)
 
-![Meet Astro Island](promo/en/01-hero.png)
+![Meet Astro Island](site/assets/01-hero.webp)
 
 </div>
 
@@ -22,41 +22,41 @@ Your music, apps, files and alerts in one glass capsule at the top of your scree
 ### Say hi to Nova
 A little companion who lives in your island. Nova keeps you company while you focus, welcomes you back, cheers your wins, and reminds you to drink water and rest your eyes.
 
-![Nova](promo/en/02-nova.png)
+![Nova](site/assets/02-nova.webp)
 
 ### Keeps playing while you browse
 Title, artwork and live waveforms of whatever is playing, plus a floating mini player in one click.
 
-![Browser](promo/en/03-browser.png)
+![Browser](site/assets/03-browser.webp)
 
 ### The Agpeya hours and the Psalms
 A countdown to the next of the seven Agpeya hours, and a random Bible verse from the Psalms (quoted from st-takla.org) on the island at each hour. All 150 psalms in Arabic, streamed from st-takla.org.
 
-![Agpeya](promo/en/06-faith.png)
+![Agpeya](site/assets/06-faith.webp)
 
 ### Downloads, at a glance
 Progress, speed and time left while you work, with IDM Nova — pause, resume or open a file in one click.
 
-![Downloads](promo/en/04-downloads.png)
+![Downloads](site/assets/04-downloads.webp)
 
 ### Make it yours
 13 free themes in Settings → Themes, from liquid glass to pure black, sakura pink and pixel green. None of them makes Nova heavier, and the solid ones are even lighter.
 
-![Themes](promo/en/08-themes.png)
+![Themes](site/assets/08-themes.webp)
 
 ### Smart about what you do
 Copy a link, a sum or a color and the island knows what to do with it. It also lets you know when an app turns on your mic or camera.
 
-![Smart](promo/en/05-smart.png)
+![Smart](site/assets/05-smart.webp)
 
 ### Your island, your way
 Turn on only what you need from one simple settings window. Vertical on the screen edge, hides in full screen, starts with Windows.
 
-![Settings](promo/en/07-settings.png)
+![Settings](site/assets/07-settings.webp)
 
 ## Install
 
-1. Download **Astro Island** from [the website](https://nova-tech-kit.github.io/nova-island/), or get it from the [Microsoft Store](https://apps.microsoft.com/detail/9PHV3N1V2H7M).
+1. Get **Astro Island** from the [Microsoft Store](https://apps.microsoft.com/detail/9PHV3N1V2H7M).
 2. Run it. With the direct download, Windows may show "Windows protected your PC" because the app is not code-signed yet — choose **More info → Run anyway**. The Store version doesn't show it.
 3. The island appears at the top of your screen. Press **Ctrl + Alt + I** to open it.
 
@@ -86,10 +86,11 @@ Stars ⭐ and sharing it with a friend help a lot too.
 
 ## License
 
-Astro Island is free software, licensed under the [GNU General Public License v3.0](LICENSE).
+Copyright © 2026 Mina Botros. All rights reserved.
 
-Copyright © 2026 Astro Island by AmerTech.
+This repository is published for verification only: it is here so that the app, its version and its
+build can be checked. It is not an offer of the source under any open-source licence. See [LICENSE](LICENSE).
 
 The Aref Ruqaa font in `nova-next/assets/fonts/` is under the SIL Open Font License — see [OFL.txt](nova-next/assets/fonts/OFL.txt). Psalm audio and the Bible verses shown at each Agpeya hour come from [st-takla.org](https://st-takla.org) (الأنبا تكلا هيمانوت) and are credited where they appear.
 
-The name "Astro Island" and its logo are not covered by the GPL; please use a different name for modified versions.
+The name "Astro Island" and its logo belong to the author.

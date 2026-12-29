@@ -27,7 +27,7 @@ How it fits together, and how to build and test it, is in [nova-next/README.md](
 - Check it with Windows' Text size and display scale above 100%, and with the island vertical.
 
 ## Rules
-- No new network calls, tracking or analytics without talking about it first. Nova sends nothing
+- No new network calls, tracking or analytics without talking about it first. Astro Island sends nothing
   from people's PCs.
-- Don't add dependencies without a good reason; Nova stays small.
-- Contributions are under the project's [GPL v3](LICENSE).
+- Don't add dependencies without a good reason; Astro Island stays small.
+- The source is published for verification only — see [LICENSE](LICENSE).

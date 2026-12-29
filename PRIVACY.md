@@ -2,7 +2,7 @@
 
 *Last updated: November 2, 2026*
 
-Astro Island is a free, open-source app by AmerTech. It has no account, no ads and no analytics. Nothing you do in Nova is collected, sold or shared.
+Astro Island is a free app by Mina Botros. It has no account, no ads and no analytics. Nothing you do in Astro Island is collected, sold or shared.
 
 ## What stays on your PC
 Everything Nova shows is read and kept on your PC only:
@@ -38,4 +38,4 @@ Nova doesn't collect data from anyone, including children.
 Changes to this policy are published in this file, in the app's public repository on GitHub.
 
 ## Contact
-Open an issue at https://github.com/NOVA-TECH-KIT/nova-island/issues
+Open an issue at https://github.com/MinaDollero/astro-island/issues
