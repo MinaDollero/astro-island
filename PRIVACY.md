@@ -38,4 +38,4 @@ Nova doesn't collect data from anyone, including children.
 Changes to this policy are published in this file, in the app's public repository on GitHub.
 
 ## Contact
-Open an issue at https://github.com/MinaDollero/astro-island/issues
+Report it on the project's GitHub page.

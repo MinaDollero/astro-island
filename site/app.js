@@ -1,11 +1,9 @@
-// Astro Island site: the live island, reveals on scroll, Nova's eyes, themes, the numbers, and
-// download links that always point at the latest release.
+// Astro Island site: the live island, reveals on scroll, the companion's eyes, themes and the numbers.
 (() => {
   // The Store: on a Windows PC every Store button downloads Microsoft's small installer, which sets
   // Nova up from the Store (signed, so no SmartScreen or antivirus warnings); anywhere else (a phone,
   // a Mac) it opens the Store listing instead. STORE_ID is in Partner Center > Product identity.
   const STORE_ID = '9PHV3N1V2H7M';
-  const REPO = 'MinaDollero/astro-island';
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -22,31 +20,6 @@
     });
   }
 
-  // one call to GitHub: the newest release for the download links (its installer, version and
-  // size), and every release's installer downloads added up for the count. GitHub counts each
-  // download of the file, so the total includes the updates older versions download by themselves.
-  const installer = (rel) => (rel.assets || []).find((a) => /Setup.*\.exe$/i.test(a.name));
-  fetch(`https://api.github.com/repos/${REPO}/releases?per_page=100`)
-    .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
-    .then((list) => {
-      const releases = list.filter((r) => !r.draft && !r.prerelease);
-      const latest = releases.find(installer);
-      if (latest) {
-        const exe = installer(latest);
-        const mb = exe.size / 1048576;
-        $$('[data-download]').forEach((a) => (a.href = exe.browser_download_url));
-        $$('[data-size]').forEach((s) => (s.textContent = `· ${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`));
-        $$('[data-version]').forEach((s) => (s.textContent = `Version ${String(latest.tag_name).replace(/^v/, '')}`));
-      }
-      const total = releases.reduce((n, r) => n + (installer(r)?.download_count || 0), 0);
-      if (total > 0) {
-        $$('[data-dl-count]').forEach((el) => {
-          $('b', el).textContent = total.toLocaleString('en-US');
-          el.hidden = false;
-        });
-      }
-    })
-    .catch(() => {}); // the links keep pointing at the releases page, and the count stays hidden
 
   // a link to a section (the README's #download): go there as soon as the layout is ready, and
   // again once the fonts are in, instead of waiting for the browser's own late jump

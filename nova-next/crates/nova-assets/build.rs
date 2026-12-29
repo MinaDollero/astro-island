@@ -65,7 +65,7 @@ const PATCHES: &[(&str, &str, &str)] = &[
         "prefs/index.html",
         "      <button class=\"side-social\" data-support=\"facebook\" title=\"facebook.com/nova4kit\">
         <svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M14 8.5V6.8c0-.8.2-1.3 1.4-1.3H17V2.6A21 21 0 0 0 14.6 2.5C12.2 2.5 10.6 4 10.6 6.6v1.9H8v3.2h2.6V21.5H14v-9.8h2.6l.4-3.2H14Z\"/></svg>
-        <span>Nova on Facebook</span>
+        <span>Astro Island on Facebook</span>
       </button>
 ",
         "      <div class=\"side-socials\">
@@ -344,10 +344,10 @@ const PATCHES: &[(&str, &str, &str)] = &[
       <section id="companion" class="page">
         <h1>Companion</h1>
         <div class="group">
-          <h2>Nova</h2>
+          <h2>Astro</h2>
           <div class="card">
-            <label class="row"><span class="row-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/></svg></span><div class="txt"><span class="row-title"><b>Eyes</b></span><small>Nova's eyes on the island</small></div><input type="checkbox" class="sw" data-feature="novaEyes"></label>
-            <label class="row"><span class="row-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg></span><div class="txt"><span class="row-title"><b>Focus sessions</b></span><small>Timed focus sessions with Nova</small></div><input type="checkbox" class="sw" data-feature="novaFocus"></label>
+            <label class="row"><span class="row-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/></svg></span><div class="txt"><span class="row-title"><b>Eyes</b></span><small>Astro's eyes on the island</small></div><input type="checkbox" class="sw" data-feature="novaEyes"></label>
+            <label class="row"><span class="row-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg></span><div class="txt"><span class="row-title"><b>Focus sessions</b></span><small>Timed focus sessions with Astro</small></div><input type="checkbox" class="sw" data-feature="novaFocus"></label>
             <label class="row"><span class="row-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8Z"/><path d="M19 15l.9 2.6 2.6.9-2.6.9L19 22l-.9-2.6-2.6-.9 2.6-.9Z"/></svg></span><div class="txt"><span class="row-title"><b>Celebrations</b></span><small>Little celebrations on the island</small></div><input type="checkbox" class="sw" data-feature="celebrate"></label>
           </div>
         </div>
