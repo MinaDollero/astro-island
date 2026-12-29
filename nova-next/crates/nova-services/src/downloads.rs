@@ -160,11 +160,25 @@ impl Downloads {
     }
 
     fn exe_path() -> Option<String> {
-        let cands = [
-            PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("IDM Nova").join("idm-nova.exe"),
-            PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or_else(|| "C:\\Program Files".into())).join("IDM Nova").join("idm-nova.exe"),
+        // ASTRO DM is the new name of the downloader, IDM Nova the old one: the folder and the
+        // executable both changed, so an install from either era has to be found. Newest first.
+        let roots = [
+            PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()),
+            PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or_else(|| "C:\\Program Files".into())),
         ];
-        cands.iter().find(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned())
+        let folders = ["ASTRO DM", "IDM Nova"];
+        let exes = ["astro-dm.exe", "idm-nova.exe"];
+        for root in roots.iter() {
+            for folder in folders {
+                for exe in exes {
+                    let p = root.join(folder).join(exe);
+                    if p.is_file() {
+                        return Some(p.to_string_lossy().into_owned());
+                    }
+                }
+            }
+        }
+        None
     }
 
     fn poll(self: &Arc<Self>) -> u64 {
@@ -312,7 +326,7 @@ impl Downloads {
             self.forget_token();
         }
         if !r.ok() {
-            return Err(format!("IDM Nova answered {}", r.status));
+            return Err(format!("ASTRO DM answered {}", r.status));
         }
         Ok(())
     }

@@ -188,12 +188,12 @@
     if (!p?.online) for (const id of known.keys()) if (!id.startsWith('f:')) known.delete(id);
     view.classList.toggle('dl-offline', !items.length);
     $('#dl-empty-title').textContent = p?.outdated
-      ? 'IDM Nova needs an update'
-      : p?.online ? 'No active downloads' : 'IDM Nova is not running';
+      ? 'ASTRO DM needs an update'
+      : p?.online ? 'No active downloads' : 'ASTRO DM is not running';
     $('#dl-empty-sub').textContent = p?.outdated
-      ? 'This IDM Nova build can\'t share live progress yet. Install the latest build.'
+      ? 'This ASTRO DM build can\'t share live progress yet. Install the latest build.'
       : p?.online
-        ? 'Downloads from IDM Nova show up here live, with progress and speed.'
+        ? 'Downloads from ASTRO DM show up here live, with progress and speed.'
         : 'Start it and your downloads will show up here live.';
     $('#dl-launch').hidden = !p?.canLaunch;
 

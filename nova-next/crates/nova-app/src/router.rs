@@ -108,7 +108,6 @@ pub fn notify_general(app: &Rc<RefCell<App>>) {
 /// Settings > Support: the page names a link, the app holds the addresses.
 fn support_link(key: &str) -> Option<&'static str> {
     Some(match key {
-        "kofi" => "https://ko-fi.com/binamer",
         "instapay" => "https://ipn.eg/S/binamerbm/instapay/38txJO",
         "github" => "https://github.com/NOVA-TECH-KIT/nova-island",
         "facebook" => "https://www.facebook.com/nova4kit/",

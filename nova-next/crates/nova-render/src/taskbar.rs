@@ -667,7 +667,7 @@ fn draw_card(st: &mut Strip) {
     }
     let Some(body) = body else { return };
     let head = text(&dw, &c.kind, 11.0, true, inner);
-    let brand = text(&dw, "Nova", 10.0, false, 60.0);
+    let brand = text(&dw, "Astro", 10.0, false, 60.0);
     let refer = (!c.reference.is_empty()).then(|| text(&dw, &c.reference, 11.0, false, inner)).flatten();
     let head_h = 16.0;
     let ref_h = refer.as_ref().map(|r| r.h + 2.0).unwrap_or(0.0);

@@ -1,7 +1,7 @@
 // The Settings window in Arabic (1.8): Settings › General › Language. The page stays as 1.7 wrote
 // it, in English; this layer puts the Arabic text over it, right to left, and follows every text
 // the page writes later (statuses, the stepper values, the plugin list). English comes back the
-// same way, without reloading. Names stay as they are: Astro Island, Ko-fi, InstaPay, GitHub.
+// same way, without reloading. Names stay as they are: Astro Island, InstaPay, GitHub.
 (() => {
   const AR = {
     // window and sidebar
@@ -264,7 +264,7 @@
     'Settings › Calendar › Shared calendars › Publish (ICS)': 'الإعدادات › التقويم › التقويمات المشتركة › النشر (ICS)',
     'iCal link (https://… .ics)': 'رابط iCal (https://… .ics)',
     'Downloads': 'التنزيلات',
-    'IDM Nova downloads': 'تنزيلات IDM Nova',
+    'ASTRO DM downloads': 'تنزيلات ASTRO DM',
     'Browser downloads': 'تنزيلات المتصفح',
     'Chrome, Edge, Firefox and others': 'Chrome وEdge وFirefox وغيرها',
     'Download alerts': 'تنبيهات التنزيل',
@@ -307,7 +307,6 @@
     // Support
     'Astro Island is free, with no ads, and always will be. If it makes your day a little better:': 'Astro Island مجاني وبلا إعلانات، وسيبقى كذلك دائمًا. إن جعل يومك أجمل قليلًا:',
     'Buy us a coffee': 'اشترِ لنا قهوة',
-    'Ko-fi · cards and PayPal': 'Ko-fi · البطاقات وPayPal',
     'From Egypt': 'من مصر',
     'Star on GitHub': 'نجمة على GitHub',
     'Free, and it helps others find Astro Island': 'مجانية، وتساعد الآخرين على اكتشاف Astro Island',
