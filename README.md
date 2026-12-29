@@ -6,8 +6,7 @@
 
 Your music, apps, files and alerts in one glass capsule at the top of your screen — with a little companion who keeps you company.
 
-[**Microsoft Store**](https://apps.microsoft.com/detail/9PHV3N1V2H7M) · Source published for verification
-
+Source published for verification
 
 ![Meet Astro Island](site/assets/astro-01-hero.webp)
 
@@ -52,13 +51,6 @@ Pair your phone once over your own Wi-Fi: its notifications and clipboard reach 
 
 ![Phone link](site/assets/astro-06-phone.webp)
 
-## Install
-
-1. Get **Astro Island** from the [Microsoft Store](https://apps.microsoft.com/detail/9PHV3N1V2H7M).
-2. Run it. With the direct download, Windows may show "Windows protected your PC" because the app is not code-signed yet — choose **More info → Run anyway**. The Store version doesn't show it.
-3. The island appears at the top of your screen. Press **Ctrl + Alt + I** to open it.
-
-Requires Windows 10 or 11 (64-bit).
 
 ## Build from source
 

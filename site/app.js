@@ -1,27 +1,8 @@
 // Astro Island site: the live island, reveals on scroll, the companion's eyes, themes and the numbers.
 (() => {
-  // The Store: on a Windows PC every Store button downloads Microsoft's small installer, which sets
-  // Nova up from the Store (signed, so no SmartScreen or antivirus warnings); anywhere else (a phone,
-  // a Mac) it opens the Store listing instead. STORE_ID is in Partner Center > Product identity.
-  const STORE_ID = '9PHV3N1V2H7M';
-  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const $ = (s, el = document) => el.querySelector(s);
-  const $$ = (s, el = document) => [...el.querySelectorAll(s)];
-
-  const onWindows = /Windows NT/i.test(navigator.userAgent) && !/Windows Phone/i.test(navigator.userAgent);
-  if (STORE_ID) {
-    $$('[data-store]').forEach((a) => {
-      if (onWindows) a.href = `https://get.microsoft.com/installer/download/${STORE_ID}?referrer=appbadge`;
-      else {
-        a.href = `https://apps.microsoft.com/detail/${STORE_ID}`;
-        a.target = '_blank';
-        a.rel = 'noopener';
-      }
-    });
-  }
 
 
-  // a link to a section (the README's #download): go there as soon as the layout is ready, and
+  // a link to a section: go there as soon as the layout is ready, and
   // again once the fonts are in, instead of waiting for the browser's own late jump
   const jump = () => {
     const t = location.hash.length > 1 && document.getElementById(location.hash.slice(1));
