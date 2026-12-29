@@ -12,7 +12,7 @@ Your music, apps, files and alerts in one glass capsule at the top of your scree
 [![Support on Ko-fi](https://img.shields.io/badge/Support-Ko--fi-ff5e5b?style=for-the-badge&labelColor=1c1a2e&logo=kofi&logoColor=white)](https://ko-fi.com/binamer)
 [![Join on Telegram](https://img.shields.io/badge/Join-Telegram-2aabee?style=for-the-badge&labelColor=1c1a2e&logo=telegram&logoColor=white)](https://t.me/nova4apps)
 
-![Meet Astro Island](site/assets/01-hero-astro.webp)
+![Meet Astro Island](site/assets/astro-01-hero.webp)
 
 </div>
 
@@ -21,37 +21,39 @@ Your music, apps, files and alerts in one glass capsule at the top of your scree
 ### Say hi to Nova
 A little companion who lives in your island. Nova keeps you company while you focus, welcomes you back, cheers your wins, and reminds you to drink water and rest your eyes.
 
-![Nova](site/assets/02-nova.webp)
-
 ### Keeps playing while you browse
 Title, artwork and live waveforms of whatever is playing, plus a floating mini player in one click.
 
-![Browser](site/assets/03-browser.webp)
+### Everything you have, one click away
+Up to 36 pinned apps in the island, in pages, with the ones already open first. A click brings the window you already have to the front instead of opening a second copy.
+
+![Apps](site/assets/astro-02-apps.webp)
 
 ### The Agpeya hours and the Psalms
 A countdown to the next of the seven Agpeya hours, and a random Bible verse from the Psalms (quoted from st-takla.org) on the island at each hour. All 150 psalms in Arabic, streamed from st-takla.org.
 
-![Agpeya](site/assets/06-faith.webp)
+![The Agpeya hours](site/assets/astro-04-agpeya.webp)
 
 ### Downloads, at a glance
-Progress, speed and time left while you work, with IDM Nova — pause, resume or open a file in one click.
+Progress, speed and time left while you work, with ASTRO DM — pause, resume or open a file in one click.
 
-![Downloads](site/assets/04-downloads.webp)
+![Downloads on the island](site/assets/astro-03-downloads.webp)
 
 ### Make it yours
 13 free themes in Settings → Themes, from liquid glass to pure black, sakura pink and pixel green. None of them makes Nova heavier, and the solid ones are even lighter.
 
-![Themes](site/assets/08-themes.webp)
-
 ### Smart about what you do
 Copy a link, a sum or a color and the island knows what to do with it. It also lets you know when an app turns on your mic or camera.
 
-![Smart](site/assets/05-smart.webp)
+![The clipboard with a copied link and colour, beside CPU and memory](site/assets/astro-05-system.webp)
 
 ### Your island, your way
 Turn on only what you need from one simple settings window. Vertical on the screen edge, hides in full screen, starts with Windows.
 
-![Settings](site/assets/07-settings.webp)
+### Your phone, on your desk
+Pair your phone once over your own Wi-Fi: its notifications and clipboard reach the PC, with nothing passing through a server.
+
+![Phone link](site/assets/astro-06-phone.webp)
 
 ## Install
 
