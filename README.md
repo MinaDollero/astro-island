@@ -8,7 +8,6 @@ Your music, apps, files and alerts in one glass capsule at the top of your scree
 
 [**Microsoft Store**](https://apps.microsoft.com/detail/9PHV3N1V2H7M) · Source published for verification
 
-[![Latest release](https://img.shields.io/github/v/release/MinaDollero/astro-island?style=for-the-badge&label=Version&color=3b82f6&labelColor=1c1a2e)](../../releases/latest)
 [![Stars](https://img.shields.io/github/stars/MinaDollero/astro-island?style=for-the-badge&label=Stars&color=f472b6&labelColor=1c1a2e&logo=github&logoColor=white)](../../stargazers)
 [![Support on Ko-fi](https://img.shields.io/badge/Support-Ko--fi-ff5e5b?style=for-the-badge&labelColor=1c1a2e&logo=kofi&logoColor=white)](https://ko-fi.com/binamer)
 [![Join on Telegram](https://img.shields.io/badge/Join-Telegram-2aabee?style=for-the-badge&labelColor=1c1a2e&logo=telegram&logoColor=white)](https://t.me/nova4apps)
