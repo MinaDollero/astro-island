@@ -8,7 +8,6 @@ Your music, apps, files and alerts in one glass capsule at the top of your scree
 
 [**Microsoft Store**](https://apps.microsoft.com/detail/9PHV3N1V2H7M) · Source published for verification
 
-[![Join on Telegram](https://img.shields.io/badge/Join-Telegram-2aabee?style=for-the-badge&labelColor=1c1a2e&logo=telegram&logoColor=white)](https://t.me/nova4apps)
 
 ![Meet Astro Island](site/assets/astro-01-hero.webp)
 

@@ -111,7 +111,6 @@ fn support_link(key: &str) -> Option<&'static str> {
         "instapay" => "https://ipn.eg/S/binamerbm/instapay/38txJO",
         "github" => "https://github.com/NOVA-TECH-KIT/nova-island",
         "facebook" => "https://www.facebook.com/nova4kit/",
-        "telegram" => "https://t.me/nova4apps",
         "startupapps" => "ms-settings:startupapps",
         "bluetooth" => "ms-settings:bluetooth",
         _ => return None,
