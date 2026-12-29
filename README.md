@@ -12,7 +12,7 @@ Your music, apps, files and alerts in one glass capsule at the top of your scree
 [![Support on Ko-fi](https://img.shields.io/badge/Support-Ko--fi-ff5e5b?style=for-the-badge&labelColor=1c1a2e&logo=kofi&logoColor=white)](https://ko-fi.com/binamer)
 [![Join on Telegram](https://img.shields.io/badge/Join-Telegram-2aabee?style=for-the-badge&labelColor=1c1a2e&logo=telegram&logoColor=white)](https://t.me/nova4apps)
 
-![Meet Astro Island](site/assets/01-hero.webp)
+![Meet Astro Island](site/assets/01-hero-astro.webp)
 
 </div>
 
